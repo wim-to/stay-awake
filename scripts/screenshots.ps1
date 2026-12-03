@@ -9,6 +9,9 @@ public static class Win {
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, IntPtr e);
+  public static void Click(int x, int y) { SetCursorPos(x, y); mouse_event(2, 0, 0, 0, IntPtr.Zero); mouse_event(4, 0, 0, 0, IntPtr.Zero); }
 }
 "@
 
@@ -37,7 +40,12 @@ foreach ($mode in 'light', 'dark') {
     $cond = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty), 'Start'
     $btn = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond)
     if ($btn -eq $null) { throw "Start button not found ($mode)" }
-    $btn.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+    # A real mouse click, as a person would do it.
+    [Win]::SetForegroundWindow($p.MainWindowHandle) | Out-Null
+    $b = $btn.Current.BoundingRectangle
+    [Win]::Click([int]($b.X + $b.Width / 2), [int]($b.Y + $b.Height / 2))
+    # Move the pointer away so the screenshot shows the button at rest.
+    [Win]::SetCursorPos(0, 0) | Out-Null
     Start-Sleep -Seconds 2
     Shot $p.MainWindowHandle (Join-Path $OutDir "window-$mode-active.png")
 
