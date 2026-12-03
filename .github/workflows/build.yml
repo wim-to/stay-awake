@@ -1,0 +1,44 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Draw the icons
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          powershell -ExecutionPolicy Bypass -File make-icon.ps1 -OutDir "$PWD\out" -PreviewPng "$PWD\out\icon-preview.png"
+          if (-not (Test-Path out\icon.ico)) { throw "icon.ico was not generated" }
+
+      - name: Build
+        shell: cmd
+        run: build.cmd
+
+      - name: Screenshots, light and dark
+        shell: pwsh
+        run: powershell -ExecutionPolicy Bypass -File scripts\screenshots.ps1 -Exe "$PWD\Stay Awake.exe" -OutDir "$PWD\out"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stay-awake
+          path: |
+            Stay Awake.exe
+            out/
+
+      # The same files as base64 in the log, for tools that can read logs but not artifacts.
+      - name: Output as base64
+        shell: pwsh
+        run: |
+          Compress-Archive -Path out\* -DestinationPath out.zip
+          Write-Output "BEGIN-OUT-ZIP"
+          [Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\out.zip"))
+          Write-Output "END-OUT-ZIP"
