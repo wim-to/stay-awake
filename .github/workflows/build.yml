@@ -33,3 +33,12 @@ jobs:
           path: |
             Stay Awake.exe
             out/
+
+      # The same files as base64 in the log, for tools that can read logs but not artifacts.
+      - name: Output as base64
+        shell: pwsh
+        run: |
+          Compress-Archive -Path out\* -DestinationPath out.zip
+          Write-Output "BEGIN-OUT-ZIP"
+          [Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD\out.zip"))
+          Write-Output "END-OUT-ZIP"
