@@ -1,4 +1,4 @@
-# Generates the app icons (icon.ico = active/green, icon-idle.ico = idle/grey).
+# Generates the app icons (icon.ico = active/green, icon-idle.ico = idle/grey), on a transparent background.
 # Run: powershell -ExecutionPolicy Bypass -File make-icon.ps1
 param([string]$OutDir = $PSScriptRoot, [string]$PreviewPng = "")
 
@@ -8,35 +8,38 @@ $sizes = 16, 20, 24, 32, 40, 48, 64, 128, 256
 function C([string]$hex) { [System.Drawing.ColorTranslator]::FromHtml($hex) }
 
 function Draw-Icon([int]$s, [bool]$idle) {
-    # Flat rounded square with a white power symbol. Green = active, grey = idle.
+    # One shape, like the icons of the other apps (see DESIGN.md): a thick power symbol with a
+    # diagonal gradient through neighbouring hues, top left to bottom right, on a transparent
+    # background. Green while active, grey while idle (the tray shows both).
     $bmp = New-Object System.Drawing.Bitmap $s, $s
     $g = [System.Drawing.Graphics]::FromImage($bmp)
     $g.SmoothingMode = 'AntiAlias'
     $g.PixelOffsetMode = 'HighQuality'
     $g.Clear([System.Drawing.Color]::Transparent)
 
-    $bgColor = if ($idle) { C '#6B7280' } else { C '#16A34A' }
+    $stops = if ($idle) { '#A3A9B3', '#6B7280', '#4B5563' } else { '#5BD47A', '#16A34A', '#0F7A5A' }
 
-    # Background
-    $m = [Math]::Max(0.5, $s * 0.03)
-    $w = $s - 2 * $m
-    $r = $w * 0.24
-    $bg = New-Object System.Drawing.Drawing2D.GraphicsPath
-    $bg.AddArc($m, $m, 2*$r, 2*$r, 180, 90)
-    $bg.AddArc($m + $w - 2*$r, $m, 2*$r, 2*$r, 270, 90)
-    $bg.AddArc($m + $w - 2*$r, $m + $w - 2*$r, 2*$r, 2*$r, 0, 90)
-    $bg.AddArc($m, $m + $w - 2*$r, 2*$r, 2*$r, 90, 90)
-    $bg.CloseFigure()
-    $g.FillPath((New-Object System.Drawing.SolidBrush $bgColor), $bg)
+    # The furthest point lies 0.45 x size from the centre, the shared padding of the sibling icons.
+    $c = $s / 2.0
+    $w = $s * 0.19                      # stroke width
+    $rr = $s * 0.355                    # ring radius (outer edge 0.45)
+    $span = $s * 0.42
+    $brush = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
+        (New-Object System.Drawing.PointF(($c - $span), ($c - $span))),
+        (New-Object System.Drawing.PointF(($c + $span), ($c + $span))),
+        (C $stops[0]), (C $stops[2]))
+    $blend = New-Object System.Drawing.Drawing2D.ColorBlend 3
+    $blend.Colors = [System.Drawing.Color[]]@((C $stops[0]), (C $stops[1]), (C $stops[2]))
+    $blend.Positions = [single[]]@(0, 0.5, 1)
+    $brush.InterpolationColors = $blend
 
-    # Power symbol: open ring + vertical bar
-    $pen = New-Object System.Drawing.Pen ([System.Drawing.Color]::White), ([Math]::Max(1.6, $s * 0.085))
+    $pen = New-Object System.Drawing.Pen $brush, $w
     $pen.StartCap = 'Round'; $pen.EndCap = 'Round'
-    $cx = $s * 0.5; $cy = $s * 0.545; $rr = $s * 0.235
-    $g.DrawArc($pen, ($cx - $rr), ($cy - $rr), (2*$rr), (2*$rr), 307, 286)
-    $g.DrawLine($pen, $cx, ($cy - $s * 0.33), $cx, ($cy - $s * 0.07))
+    # Ring open at the top: 45 degrees either side of 12 o'clock leaves room around the bar.
+    $g.DrawArc($pen, ($c - $rr), ($c - $rr), (2 * $rr), (2 * $rr), 315, 270)
+    $g.DrawLine($pen, $c, ($c - $s * 0.45 + $w / 2), $c, ($c - $s * 0.02))
 
-    $g.Dispose()
+    $pen.Dispose(); $brush.Dispose(); $g.Dispose()
     return $bmp
 }
 
