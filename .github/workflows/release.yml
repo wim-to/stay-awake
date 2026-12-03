@@ -1,15 +1,19 @@
-# Builds Stay Awake and publishes it as a GitHub Release, which installed copies update from
-# (Updater.cs).
+# Builds Stay Awake with its version number and publishes Stay-Awake.exe as a GitHub Release,
+# which installed copies update from (Updater.cs). Two ways to start it:
 #
-# How to start it: Actions tab -> Release -> Run workflow -> choose "patch", "minor" or "major".
-# The next version is computed from the latest vX.Y.Z tag (the first release: choose "major"
-# for 1.0.0), the tag is created and the release is published with Stay-Awake.exe.
+#   - Actions tab -> Release -> Run workflow -> choose "patch", "minor" or "major". The next
+#     version is computed from the latest vX.Y.Z tag (the first release: choose "major" for
+#     1.0.0), and the tag and the release are created.
+#   - Or publish a release yourself on GitHub with a tag like v1.2.3: the exe is built from that
+#     tag and attached, with its SHA-256 added to the release notes.
 #
-# It refuses to publish when: not on main, the tag already exists, or nothing changed since the
-# previous release.
+# A run started by hand refuses to publish when: not on main, the tag already exists, or
+# nothing changed since the previous release.
 name: Release
 
 on:
+  release:
+    types: [published]
   workflow_dispatch:
     inputs:
       bump:
@@ -34,6 +38,7 @@ jobs:
       tag: ${{ steps.plan.outputs.tag }}
       version: ${{ steps.plan.outputs.version }}
       previous: ${{ steps.plan.outputs.previous }}
+      ref: ${{ steps.plan.outputs.ref }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -44,11 +49,25 @@ jobs:
       - name: Decide version and check release rules
         id: plan
         env:
+          EVENT: ${{ github.event_name }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
           BUMP: ${{ inputs.bump }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           fail() { echo "::error title=Release refused::$1"; exit 1; }
+          if [ "$EVENT" = "release" ]; then
+            # A release published by hand: build exactly what its tag points to.
+            [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "Tag $RELEASE_TAG must look like v1.2.3, or installed copies can't compare versions."
+            {
+              echo "tag=$RELEASE_TAG"
+              echo "version=${RELEASE_TAG#v}"
+              echo "previous="
+              echo "ref=$RELEASE_TAG"
+            } >> "$GITHUB_OUTPUT"
+            echo "Building the published release $RELEASE_TAG."
+            exit 0
+          fi
           [ "$GITHUB_REF" = "refs/heads/main" ] || fail "Releases can only be made from main (this run is on $GITHUB_REF_NAME)."
           previous="$(git tag --list 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)"
           IFS=. read -r major minor patch <<< "${previous#v}"
@@ -71,6 +90,7 @@ jobs:
             echo "tag=$tag"
             echo "version=$version"
             echo "previous=$previous"
+            echo "ref=$GITHUB_SHA"
           } >> "$GITHUB_OUTPUT"
           echo "Releasing $tag; previous release: ${previous:-none}."
 
@@ -82,6 +102,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ needs.plan.outputs.ref }}
           persist-credentials: false
 
       # Installed copies compare this number with the latest release to decide whether to update.
@@ -138,6 +159,7 @@ jobs:
           path: release-files
 
       - name: Publish
+        if: github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.plan.outputs.tag }}
@@ -155,3 +177,16 @@ jobs:
             --generate-notes "${notes_from[@]}" \
             --latest
           echo "### Published [$TAG]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Attach to the published release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh release upload "$TAG" release-files/Stay-Awake.exe --clobber --repo "$GITHUB_REPOSITORY"
+          hash="$(sha256sum release-files/Stay-Awake.exe | cut -d' ' -f1)"
+          notes="$(gh release view "$TAG" --json body --jq .body --repo "$GITHUB_REPOSITORY")"
+          gh release edit "$TAG" --notes "$(printf '%s\n\nSHA-256: `%s`' "$notes" "$hash")" --repo "$GITHUB_REPOSITORY"
+          echo "### Attached Stay-Awake.exe to [$TAG]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG)" >> "$GITHUB_STEP_SUMMARY"
