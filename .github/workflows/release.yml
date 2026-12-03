@@ -1,0 +1,35 @@
+name: Release
+
+# Publishing a release on GitHub builds Stay Awake.exe on Windows and attaches it,
+# with its SHA-256 added to the release notes.
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name }}
+
+      - name: Build
+        shell: cmd
+        run: build.cmd
+
+      - name: Attach the exe
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          Copy-Item "Stay Awake.exe" Stay-Awake.exe
+          gh release upload $env:TAG Stay-Awake.exe --clobber --repo $env:GITHUB_REPOSITORY
+          $hash = (Get-FileHash Stay-Awake.exe -Algorithm SHA256).Hash
+          $notes = gh release view $env:TAG --json body --jq .body --repo $env:GITHUB_REPOSITORY
+          $notes = ($notes -join "`n") + "`n`nSHA-256: ``$hash``"
+          gh release edit $env:TAG --notes $notes --repo $env:GITHUB_REPOSITORY
