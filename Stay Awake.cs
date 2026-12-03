@@ -418,6 +418,11 @@ namespace StayAwake
     {
         private readonly Card heroCard;
         private readonly Card optionsCard;
+        private readonly Card updateCard;
+        private readonly Label lblUpdate;
+        private readonly FluentButton btnRestart;
+        private readonly ToolStripMenuItem trayUpdate;
+        private readonly Updater updater;
         private readonly Label lblBig;
         private readonly Label lblDetail;
         private readonly Label lblKeepAwake;
@@ -501,7 +506,14 @@ namespace StayAwake
             nudHours.Enter += delegate { if (!active) rbDuration.Checked = true; };
             nudMinutes.Enter += delegate { if (!active) rbDuration.Checked = true; };
 
-            Controls.AddRange(new Control[] { heroCard, optionsCard });
+            // Update card: shown only when a new version is downloaded (Updater.cs).
+            updateCard = new Card { Location = new Point(pad, optionsCard.Bottom + S(12)), Size = new Size(cardW, S(104)), Visible = false };
+            lblUpdate = new Label { Location = new Point(inner, S(12)), Size = new Size(rowW, S(36)) };
+            btnRestart = new FluentButton { Text = "Restart", AccessibleName = "Restart to update", Font = Theme.BodyStrong, Location = new Point(inner, S(52)), Size = new Size(rowW, S(36)) };
+            btnRestart.Click += delegate { RestartToUpdate(); };
+            updateCard.Controls.AddRange(new Control[] { lblUpdate, btnRestart });
+
+            Controls.AddRange(new Control[] { heroCard, optionsCard, updateCard });
             ClientSize = new Size(cardW + 2 * pad, optionsCard.Bottom + pad);
 
             tick = new Timer { Interval = 1000 };
@@ -512,6 +524,8 @@ namespace StayAwake
             trayStartStop = new ToolStripMenuItem("Start", null, delegate { if (active) StopAwake(); else StartAwake(); });
             menu.Items.Add(new ToolStripMenuItem("Show window", null, delegate { ShowFromTray(); }));
             menu.Items.Add(trayStartStop);
+            trayUpdate = new ToolStripMenuItem("Restart to update", null, delegate { RestartToUpdate(); }) { Visible = false };
+            menu.Items.Add(trayUpdate);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(new ToolStripMenuItem("Exit", null, delegate { reallyExit = true; Close(); }));
             foreach (ToolStripItem item in menu.Items)
@@ -527,6 +541,31 @@ namespace StayAwake
 
             ApplyTheme();
             UpdateUi();
+
+            updater = new Updater(this, OnUpdateReady);
+            updater.Start();
+        }
+
+        // A new version is downloaded: offer "Restart"; otherwise it installs when the app exits.
+        private void OnUpdateReady(string version)
+        {
+            lblUpdate.Text = "Version " + version + " is ready to install.";
+            trayUpdate.Text = "Restart to update to " + version;
+            trayUpdate.Visible = true;
+            if (!updateCard.Visible)
+            {
+                updateCard.Visible = true;
+                ClientSize = new Size(ClientSize.Width, updateCard.Bottom + Theme.S(20));
+            }
+            if (!Visible)
+                tray.ShowBalloonTip(3000, "Stay Awake", "Version " + version + " is ready. It installs when you exit, or right-click this icon and choose Restart to update.", ToolTipIcon.Info);
+        }
+
+        private void RestartToUpdate()
+        {
+            if (!updater.InstallAndRestart()) return;
+            reallyExit = true;
+            Close();
         }
 
         private void OnUserPreferenceChanged(object sender, UserPreferenceChangedEventArgs e)
@@ -547,7 +586,7 @@ namespace StayAwake
         private void ApplyTheme()
         {
             BackColor = Theme.App;
-            foreach (var card in new[] { heroCard, optionsCard })
+            foreach (var card in new[] { heroCard, optionsCard, updateCard })
             {
                 card.BackColor = Theme.Card;
                 ApplyColors(card);
@@ -642,6 +681,11 @@ namespace StayAwake
             btnStartStop.FillPressed = active ? Theme.StopPressed : Theme.StartPressed;
             btnStartStop.TextColor = Color.White;
             btnStartStop.Invalidate();
+            btnRestart.Fill = Theme.Start;
+            btnRestart.FillHover = Theme.StartHover;
+            btnRestart.FillPressed = Theme.StartPressed;
+            btnRestart.TextColor = Color.White;
+            btnRestart.Invalidate();
 
             trayStartStop.Text = active ? "Stop" : "Start";
             trayStartStop.Enabled = canStart;
@@ -731,6 +775,7 @@ namespace StayAwake
             }
             SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
             Native.SetThreadExecutionState(Native.ExecutionState.Continuous);
+            updater.InstallOnExit();
             tray.Visible = false;
             tray.Dispose();
             base.OnFormClosing(e);

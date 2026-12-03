@@ -1,0 +1,157 @@
+# Builds Stay Awake and publishes it as a GitHub Release, which installed copies update from
+# (Updater.cs).
+#
+# How to start it: Actions tab -> Release -> Run workflow -> choose "patch", "minor" or "major".
+# The next version is computed from the latest vX.Y.Z tag (the first release: choose "major"
+# for 1.0.0), the tag is created and the release is published with Stay-Awake.exe.
+#
+# It refuses to publish when: not on main, the tag already exists, or nothing changed since the
+# previous release.
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "Version bump"
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Decide the version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+      version: ${{ steps.plan.outputs.version }}
+      previous: ${{ steps.plan.outputs.previous }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Decide version and check release rules
+        id: plan
+        env:
+          BUMP: ${{ inputs.bump }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error title=Release refused::$1"; exit 1; }
+          [ "$GITHUB_REF" = "refs/heads/main" ] || fail "Releases can only be made from main (this run is on $GITHUB_REF_NAME)."
+          previous="$(git tag --list 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)"
+          IFS=. read -r major minor patch <<< "${previous#v}"
+          major="${major:-0}"; minor="${minor:-0}"; patch="${patch:-0}"
+          case "$BUMP" in
+            major) major=$((major + 1)); minor=0; patch=0 ;;
+            minor) minor=$((minor + 1)); patch=0 ;;
+            patch) patch=$((patch + 1)) ;;
+            *) fail "Unknown bump $BUMP." ;;
+          esac
+          version="$major.$minor.$patch"
+          tag="v$version"
+          if git rev-parse --quiet --verify "refs/tags/$tag" >/dev/null || gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" >/dev/null 2>&1; then
+            fail "Tag $tag already exists."
+          fi
+          if [ -n "$previous" ] && [ "$(git rev-list --count "$previous..$GITHUB_SHA")" -eq 0 ]; then
+            fail "No commits since the previous release $previous. Nothing to release."
+          fi
+          {
+            echo "tag=$tag"
+            echo "version=$version"
+            echo "previous=$previous"
+          } >> "$GITHUB_OUTPUT"
+          echo "Releasing $tag; previous release: ${previous:-none}."
+
+  build:
+    name: Build Stay-Awake.exe
+    needs: plan
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # Installed copies compare this number with the latest release to decide whether to update.
+      - name: Set the version
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          (Get-Content Version.cs -Raw) -replace '"0\.0\.0\.0"', "`"$env:VERSION.0`"" | Set-Content Version.cs -NoNewline
+          if (-not (Select-String -Path Version.cs -Pattern "$env:VERSION.0" -SimpleMatch)) { throw "Version.cs was not updated" }
+
+      - name: Build
+        shell: cmd
+        run: build.cmd
+
+      - name: Unit tests (update logic)
+        shell: cmd
+        run: tests\run-tests.cmd
+
+      - name: Check the version and that it starts
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          $v = (Get-Item "Stay Awake.exe").VersionInfo.FileVersion
+          if ($v -ne "$env:VERSION.0") { throw "The program has version $v, expected $env:VERSION.0" }
+          $p = Start-Process -FilePath "$PWD\Stay Awake.exe" -PassThru
+          for ($i = 0; $i -lt 40 -and $p.MainWindowHandle -eq 0; $i++) { Start-Sleep -Milliseconds 250; $p.Refresh() }
+          if ($p.MainWindowHandle -eq 0) { throw "The window did not open" }
+          Stop-Process -Id $p.Id
+          # No spaces in the release file name: GitHub would rename it.
+          New-Item -ItemType Directory -Force release-files | Out-Null
+          Copy-Item "Stay Awake.exe" release-files\Stay-Awake.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release
+          path: release-files/Stay-Awake.exe
+          retention-days: 30
+          if-no-files-found: error
+
+  publish:
+    name: Publish the GitHub Release
+    needs: [plan, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      # The only job that may write: it creates the tag and the release.
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+          path: release-files
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.plan.outputs.tag }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          PREVIOUS: ${{ needs.plan.outputs.previous }}
+        run: |
+          set -euo pipefail
+          ls -l release-files
+          notes_from=()
+          if [ -n "$PREVIOUS" ]; then notes_from=(--notes-start-tag "$PREVIOUS"); fi
+          gh release create "$TAG" release-files/Stay-Awake.exe \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Stay Awake $VERSION" \
+            --generate-notes "${notes_from[@]}" \
+            --latest
+          echo "### Published [$TAG]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG)" >> "$GITHUB_STEP_SUMMARY"
