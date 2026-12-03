@@ -23,6 +23,10 @@ jobs:
         shell: cmd
         run: build.cmd
 
+      - name: Unit tests (update logic)
+        shell: cmd
+        run: tests\run-tests.cmd
+
       - name: Screenshots, light and dark
         shell: pwsh
         run: powershell -ExecutionPolicy Bypass -File scripts\screenshots.ps1 -Exe "$PWD\Stay Awake.exe" -OutDir "$PWD\out"
