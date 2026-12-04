@@ -6,6 +6,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+# The build only reads the code. Saving the files of a run needs no extra permission.
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: windows-latest
