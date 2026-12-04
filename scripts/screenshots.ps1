@@ -14,6 +14,8 @@ public static class Win {
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int how);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, IntPtr e);
   public static void Click(int x, int y) { SetCursorPos(x, y); mouse_event(2, 0, 0, 0, IntPtr.Zero); mouse_event(4, 0, 0, 0, IntPtr.Zero); }
   public static void RightClick(int x, int y) { SetCursorPos(x, y); mouse_event(8, 0, 0, 0, IntPtr.Zero); mouse_event(16, 0, 0, 0, IntPtr.Zero); }
@@ -129,9 +131,16 @@ function Open-App([string]$what, [string[]]$arguments) {
     return $p
 }
 
+# Only one Stay Awake runs at a time, so the next one is started after this one is really gone.
 function Close-App($p) {
     Stop-Process -Id $p.Id -Force
+    if (-not $p.WaitForExit(10000)) { throw "The app did not end" }
     Start-Sleep -Milliseconds 500
+}
+
+# How many copies of the app are running.
+function Count-Apps {
+    return @(Get-Process -Name ([IO.Path]::GetFileNameWithoutExtension($Exe)) -ErrorAction SilentlyContinue).Count
 }
 
 # A control in the window, by the name a screen reader says for it. When it is not there, the
@@ -303,3 +312,32 @@ Find-Control $p.MainWindowHandle 'Stop' 'Start automatically when opened did not
 Shot $p.MainWindowHandle "window-light-start-on-open.png"
 Close-App $p
 Set-ItemProperty -Path $settings -Name StartOnOpen -Value 0 -Type DWord
+
+# Only one Stay Awake runs at a time. Starting it again while it sits in the tray brings the
+# window of the running one back, and the second copy ends by itself.
+$p = Open-App 'first copy'
+$h = $p.MainWindowHandle
+[Win]::ShowWindow($h, 6) | Out-Null   # minimize: the window goes to the tray
+Start-Sleep -Milliseconds 1000
+Expect (-not [Win]::IsWindowVisible($h)) "a minimized window is hidden in the tray"
+$second = Start-Process -FilePath $Exe -PassThru
+Expect ($second.WaitForExit(15000)) "a second copy ends by itself"
+Expect ((Count-Apps) -eq 1) "starting the app a second time leaves exactly one Stay Awake running"
+$p.Refresh()
+Expect (-not $p.HasExited) "the first copy keeps running"
+for ($i = 0; $i -lt 20 -and -not [Win]::IsWindowVisible($h); $i++) { Start-Sleep -Milliseconds 250 }
+Expect ([Win]::IsWindowVisible($h)) "starting the app a second time shows the window of the running one"
+Shot $h "window-light-second-start.png"
+
+# After "Restart to update" the new version starts while the old one is still closing: it waits
+# for the old one instead of giving up, and then opens.
+$next = Start-Process -FilePath $Exe -ArgumentList '--restarted' -PassThru
+Start-Sleep -Seconds 2
+$next.Refresh()
+Expect (-not $next.HasExited) "a copy started by Restart to update waits for the old one"
+Expect ($next.MainWindowHandle -eq 0) "it opens no window while the old one is still there"
+Close-App $p
+for ($i = 0; $i -lt 60 -and $next.MainWindowHandle -eq 0; $i++) { Start-Sleep -Milliseconds 250; $next.Refresh() }
+Expect ($next.MainWindowHandle -ne 0) "it opens once the old one is gone"
+Expect ((Count-Apps) -eq 1) "after the restart exactly one Stay Awake is running"
+Close-App $next
