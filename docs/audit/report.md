@@ -27,7 +27,7 @@ None.
 
 # Visual pass
 
-Not done yet.
+Not done: a Windows tray app with one small settings window, and no screenshot workflow in the repository. The code review of the window found nothing to report.
 
 # Verified sound
 
