@@ -6,9 +6,10 @@ A tiny Windows app that keeps your PC awake, for a set time or until you stop it
 
 - **Keep awake:** unlimited (until stopped) or for a set number of hours and minutes, with a live countdown
 - **Screen:**
-  - *Turn off after normal time-out* (default): the screen follows your Windows power settings, the PC stays awake
+  - *Keep screen on* (default): both the PC and the screen stay on
+  - *Turn off after normal time-out*: the screen follows your Windows power settings, the PC stays awake
   - *Turn off now*: the screen turns off right after you press Start, the PC stays awake
-  - *Keep screen on*: both the PC and the screen stay on
+- **Start automatically when opened:** tick it and the app starts keeping awake as soon as you open it, with the default options (unlimited, screen on). The choice is remembered (in `HKEY_CURRENT_USER\Software\Stay Awake`).
 - Tray icon (grey = idle, green = active) with Show / Start / Stop / Exit
 - Your power settings aren't changed. The app only asks Windows to stay awake while it's active, and that ends when you stop it or exit.
 - **Updates itself**, like the other Windows apps (Planner, Time Tracker): 30 seconds after it starts and every 6 hours it checks the [latest release](https://github.com/wimvdon/stay-awake/releases/latest). A newer version is downloaded in the background, and the window and the tray menu offer **Restart**. If you don't restart, the update is installed when you exit.

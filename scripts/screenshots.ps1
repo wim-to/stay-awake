@@ -52,3 +52,19 @@ foreach ($mode in 'light', 'dark') {
     Stop-Process -Id $p.Id -Force
     Start-Sleep -Milliseconds 500
 }
+
+# "Start automatically when opened": the app should be active right after it opens.
+$settings = 'HKCU:\Software\Stay Awake'
+if (-not (Test-Path $settings)) { New-Item -Path $settings -Force | Out-Null }
+Set-ItemProperty -Path $settings -Name StartOnOpen -Value 1 -Type DWord
+Set-ItemProperty -Path $key -Name AppsUseLightTheme -Value 1 -Type DWord
+$p = Start-Process -FilePath $Exe -PassThru
+for ($i = 0; $i -lt 40 -and $p.MainWindowHandle -eq 0; $i++) { Start-Sleep -Milliseconds 250; $p.Refresh() }
+if ($p.MainWindowHandle -eq 0) { throw "The window did not open (start on open)" }
+Start-Sleep -Seconds 2
+$root = [System.Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle)
+$cond = New-Object System.Windows.Automation.PropertyCondition ([System.Windows.Automation.AutomationElement]::NameProperty), 'Stop'
+if ($root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $cond) -eq $null) { throw "Start automatically when opened did not start keeping awake" }
+Shot $p.MainWindowHandle (Join-Path $OutDir "window-light-start-on-open.png")
+Stop-Process -Id $p.Id -Force
+Set-ItemProperty -Path $settings -Name StartOnOpen -Value 0 -Type DWord
