@@ -1,13 +1,16 @@
 // Stay Awake: keeps Windows awake for a set or unlimited time, with the screen kept on or turned off.
 // Build: build.cmd  (uses the C# compiler that ships with Windows / .NET Framework 4.x, so C# 5 only)
 //
-// The look follows Fluent 2 (Windows 11), like the other Windows apps (Time Tracker, Planner):
-// Segoe UI Variable, 4 px corners on controls and 8 px on cards, the Windows accent colour,
-// and light or dark following the Windows setting. See DESIGN.md.
+// The look follows Windows 11 Settings (Fluent 2): a status card with Start or Stop, then one
+// setting card per option with an icon, a title and a dropdown or switch at the right. Segoe UI
+// Variable, 4 px corners on controls, 6 px on setting cards and 8 px on the status card, the
+// Windows accent colour, and light or dark following the Windows setting.
+// The design choices are written down in README.md, "Design".
 
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using Microsoft.Win32;
@@ -56,40 +59,38 @@ namespace StayAwake
         }
     }
 
-    // Fluent 2 colour tokens, the same values as Time Tracker's index.css, flattened onto the
-    // card and app backgrounds because WinForms has no alpha blending between controls.
+    // The current look: the colours for light or dark (Palette in Logic.cs), the fonts, the icon
+    // glyphs and the scale of the screen.
     internal static class Theme
     {
         public static bool Dark;
         public static float Scale = 1f;
 
-        public static Color App, Card, CardStroke;
-        public static Color Control, ControlHover, ControlPressed, ControlDisabled, ControlStroke, ControlStrokeStrong, InputActive;
-        public static Color Fg1, Fg2, Fg3, FgDisabled;
-        public static Color Accent, OnAccent, Success;
-        public static Color Flyout, FlyoutStroke, SubtleHover;
+        public static Color App, Hero, Card, CardStroke;
+        public static Color Control, ControlHover, ControlPressed, ControlDisabled, ControlStroke, ControlStrokeBottom, ControlStrokeStrong, InputActive;
+        public static Color ButtonStroke;
+        public static Color Fg1, Fg2, FgDisabled;
+        public static Color Accent, AccentHover, AccentPressed, OnAccent;
+        public static Color SuccessFill, SuccessStroke, SuccessIcon;
+        public static Color Flyout, FlyoutStroke, SubtleHover, SubtleSelected;
 
-        // Start is green and Stop is red whatever the accent, as in Time Tracker.
-        public static readonly Color Start = Hex("#047857");
-        public static readonly Color StartHover = Hex("#065F46");
-        public static readonly Color StartPressed = Hex("#064E3B");
-        public static readonly Color Stop = Hex("#C42B1C");
-        public static readonly Color StopHover = Hex("#A82315");
-        public static readonly Color StopPressed = Hex("#8E1D11");
+        public static Font Body, BodyStrong, Caption, Subtitle, TitleLarge;
 
-        public static Font Body, BodyStrong, Caption, TitleLarge;
+        // Icons are glyphs from the Windows icon font: Segoe Fluent Icons on Windows 11, Segoe MDL2
+        // Assets on Windows 10. Both use the same code points.
+        public static Font Icon, IconSmall;
+        public static bool HasIcons;
+        public const char GlyphClock = '\uE823';
+        public const char GlyphScreen = '\uE7F4';
+        public const char GlyphPower = '\uE7E8';
+        public const char GlyphChevronDown = '\uE70D';
+        public const char GlyphCompleted = '\uE930';
 
         public static int S(float px) { return (int)Math.Round(px * Scale); }
 
         public static Color Hex(string hex) { return ColorTranslator.FromHtml(hex); }
 
-        public static Color Mix(Color a, Color b, float t)
-        {
-            return Color.FromArgb(
-                (int)Math.Round(a.R + (b.R - a.R) * t),
-                (int)Math.Round(a.G + (b.G - a.G) * t),
-                (int)Math.Round(a.B + (b.B - a.B) * t));
-        }
+        public static Color Mix(Color a, Color b, float t) { return ColorLogic.Mix(a, b, t); }
 
         public static void Load()
         {
@@ -98,35 +99,32 @@ namespace StayAwake
             int abgr = ReadDword(@"Software\Microsoft\Windows\DWM", "AccentColor", -1);
             if (abgr != -1) accentBase = Color.FromArgb(abgr & 0xFF, (abgr >> 8) & 0xFF, (abgr >> 16) & 0xFF);
 
-            if (Dark)
-            {
-                App = Hex("#202020"); Card = Hex("#282828"); CardStroke = Hex("#3A3A3A");
-                Control = Hex("#363636"); ControlHover = Hex("#3C3C3C"); ControlPressed = Hex("#2F2F2F");
-                ControlDisabled = Hex("#323232"); ControlStroke = Hex("#424242"); ControlStrokeStrong = Hex("#9A9A9A");
-                InputActive = Hex("#1F1F1F");
-                Fg1 = Hex("#FFFFFF"); Fg2 = Hex("#CFCFCF"); Fg3 = Hex("#A0A0A0"); FgDisabled = Hex("#767676");
-                Accent = Mix(accentBase, Color.White, 0.45f); OnAccent = Color.Black; Success = Hex("#6CCB5F");
-                Flyout = Hex("#2C2C2C"); FlyoutStroke = Hex("#494949"); SubtleHover = Hex("#393939");
-            }
-            else
-            {
-                App = Hex("#F3F3F3"); Card = Hex("#FBFBFB"); CardStroke = Hex("#E5E5E5");
-                Control = Hex("#FEFEFE"); ControlHover = Hex("#F6F6F6"); ControlPressed = Hex("#F0F0F0");
-                ControlDisabled = Hex("#F5F5F5"); ControlStroke = Hex("#E0E0E0"); ControlStrokeStrong = Hex("#8A8A8A");
-                InputActive = Hex("#FFFFFF");
-                Fg1 = Hex("#1A1A1A"); Fg2 = Hex("#5C5C5C"); Fg3 = Hex("#696969"); FgDisabled = Hex("#A0A0A0");
-                Accent = Mix(accentBase, Color.Black, 0.15f); OnAccent = Color.White; Success = Hex("#0F7B0F");
-                Flyout = Hex("#F9F9F9"); FlyoutStroke = Hex("#C4C4C4"); SubtleHover = Hex("#EDEDED");
-            }
+            Palette p = Palette.For(Dark, accentBase);
+            App = p.App; Hero = p.Hero; Card = p.Card; CardStroke = p.CardStroke;
+            Control = p.Control; ControlHover = p.ControlHover; ControlPressed = p.ControlPressed;
+            ControlDisabled = p.ControlDisabled; ControlStroke = p.ControlStroke; ControlStrokeBottom = p.ControlStrokeBottom;
+            ControlStrokeStrong = p.ControlStrokeStrong; InputActive = p.InputActive; ButtonStroke = p.ButtonStroke;
+            Fg1 = p.Fg1; Fg2 = p.Fg2; FgDisabled = p.FgDisabled;
+            Accent = p.Accent; AccentHover = p.AccentHover; AccentPressed = p.AccentPressed; OnAccent = p.OnAccent;
+            SuccessFill = p.SuccessFill; SuccessStroke = p.SuccessStroke; SuccessIcon = p.SuccessIcon;
+            Flyout = p.Flyout; FlyoutStroke = p.FlyoutStroke; SubtleHover = p.SubtleHover; SubtleSelected = p.SubtleSelected;
 
             if (Body == null)
             {
-                // Fluent type ramp: Body 14px, Body Strong 14px semibold, Caption 12px, Title Large 28px semibold.
+                // Fluent type ramp: Body 14px, Body Strong 14px semibold, Caption 12px, Subtitle 20px
+                // semibold, Title Large 28px semibold. Nothing is smaller than 12px.
                 string text = FamilyOr("Segoe UI Variable Text", "Segoe UI");
+                string strong = FamilyOr("Segoe UI Semibold", "Segoe UI");
                 Body = new Font(text, 10.5f);
                 Caption = new Font(text, 9f);
-                BodyStrong = new Font(FamilyOr("Segoe UI Semibold", "Segoe UI"), 10.5f);
-                TitleLarge = new Font(FamilyOr("Segoe UI Semibold", "Segoe UI"), 21f);
+                BodyStrong = new Font(strong, 10.5f);
+                Subtitle = new Font(strong, 15f);
+                TitleLarge = new Font(strong, 21f);
+
+                string icons = FamilyOr("Segoe Fluent Icons", "Segoe MDL2 Assets");
+                Icon = new Font(icons, 20f * Scale, FontStyle.Regular, GraphicsUnit.Pixel);
+                IconSmall = new Font(icons, 12f * Scale, FontStyle.Regular, GraphicsUnit.Pixel);
+                HasIcons = string.Equals(Icon.Name, icons, StringComparison.OrdinalIgnoreCase);
             }
         }
 
@@ -160,14 +158,69 @@ namespace StayAwake
             p.CloseFigure();
             return p;
         }
+
+        public const TextFormatFlags PlainText = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix;
+
+        public static int TextWidth(string text, Font font)
+        {
+            return TextRenderer.MeasureText(text, font, new Size(int.MaxValue, int.MaxValue), PlainText | TextFormatFlags.SingleLine).Width;
+        }
+
+        public static int TextHeight(string text, Font font, int width)
+        {
+            return TextRenderer.MeasureText(text, font, new Size(width, int.MaxValue), PlainText | TextFormatFlags.WordBreak).Height;
+        }
+
+        // Draws one icon glyph centred in a rectangle. Without an icon font (before Windows 10)
+        // nothing is drawn instead of an empty box.
+        public static void DrawGlyph(Graphics g, char glyph, Font font, Rectangle r, Color color)
+        {
+            if (!HasIcons) return;
+            TextRenderer.DrawText(g, glyph.ToString(), font, r, color,
+                PlainText | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoClipping);
+        }
     }
 
-    // A Fluent card: 8 px corners, card fill and a 1 px stroke.
+    // Text without the extra side padding of a standard label, so it lines up with what is drawn
+    // around it. Still a label for screen readers.
+    internal class FluentLabel : Label
+    {
+        public bool Wrap;
+
+        public FluentLabel()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            AutoSize = false;
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            e.Graphics.Clear(BackColor);
+            TextFormatFlags flags = Theme.PlainText | (Wrap
+                ? TextFormatFlags.WordBreak
+                : TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+            TextRenderer.DrawText(e.Graphics, Text, Font, ClientRectangle, ForeColor, flags);
+        }
+    }
+
+    // A Fluent card: card fill (its BackColor) and a 1 px stroke. As a Windows 11 setting card it
+    // also draws an icon at the left and a title; the control for the setting sits at the right.
     internal class Card : Panel
     {
+        public int Radius = 6;
+        public char Glyph;
+        public string Title;
+        public const int TitleLeft = 52;
+
         public Card()
         {
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        }
+
+        // Where the title ends, so the control at the right never covers it.
+        public int TitleRight
+        {
+            get { return Theme.S(TitleLeft) + (string.IsNullOrEmpty(Title) ? 0 : Theme.TextWidth(Title, Theme.Body)); }
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -175,26 +228,70 @@ namespace StayAwake
             var g = e.Graphics;
             g.Clear(Theme.App);
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            using (var path = Theme.Rounded(new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f), Theme.S(8)))
-            using (var fill = new SolidBrush(Theme.Card))
+            using (var path = Theme.Rounded(new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f), Theme.S(Radius)))
+            using (var fill = new SolidBrush(BackColor))
             using (var pen = new Pen(Theme.CardStroke))
             {
                 g.FillPath(fill, path);
                 g.DrawPath(pen, path);
             }
+            if (Glyph != '\0')
+                Theme.DrawGlyph(g, Glyph, Theme.Icon, new Rectangle(Theme.S(16), (Height - Theme.S(20)) / 2, Theme.S(20), Theme.S(20)), Theme.Fg1);
+            if (!string.IsNullOrEmpty(Title))
+                TextRenderer.DrawText(g, Title, Theme.Body, new Rectangle(Theme.S(TitleLeft), 0, Width - Theme.S(TitleLeft) - Theme.S(16), Height), Theme.Fg1,
+                    Theme.PlainText | TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
         }
     }
 
-    // A Fluent button with 4 px corners. Colours are set per use (Start, Stop).
+    // A Fluent success message bar: an icon, one message and room for a button at the right.
+    internal class MessageBar : Panel
+    {
+        private string message = "";
+        public int ReservedRight;
+
+        public MessageBar()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            AccessibleRole = AccessibleRole.Alert;
+        }
+
+        public string Message
+        {
+            get { return message; }
+            set { message = value ?? ""; AccessibleName = message; Invalidate(); }
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.Clear(Theme.App);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using (var path = Theme.Rounded(new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f), Theme.S(4)))
+            using (var fill = new SolidBrush(BackColor))
+            using (var pen = new Pen(Theme.SuccessStroke))
+            {
+                g.FillPath(fill, path);
+                g.DrawPath(pen, path);
+            }
+            Theme.DrawGlyph(g, Theme.GlyphCompleted, Theme.Icon, new Rectangle(Theme.S(12), (Height - Theme.S(20)) / 2, Theme.S(20), Theme.S(20)), Theme.SuccessIcon);
+            int left = Theme.S(44);
+            int width = Width - left - ReservedRight;
+            int textHeight = Math.Min(Height - 2, Theme.TextHeight(message, Theme.Body, width));
+            TextRenderer.DrawText(g, message, Theme.Body, new Rectangle(left, (Height - textHeight) / 2, width, textHeight), Theme.Fg1,
+                Theme.PlainText | TextFormatFlags.WordBreak);
+        }
+    }
+
+    // A Fluent button with 4 px corners. Colours are set per use: accent for Start, neutral with
+    // a stroke for Stop and Restart.
     internal class FluentButton : Button
     {
-        public Color Fill, FillHover, FillPressed, TextColor;
+        public Color Fill, FillHover, FillPressed, TextColor, Stroke;
         private bool hover, pressed;
 
         public FluentButton()
         {
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-            Cursor = Cursors.Hand;
         }
 
         protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
@@ -211,6 +308,7 @@ namespace StayAwake
 
             Color fill = !Enabled ? Theme.ControlDisabled : pressed ? FillPressed : hover ? FillHover : Fill;
             Color text = Enabled ? TextColor : Theme.FgDisabled;
+            Color stroke = !Enabled ? Theme.ControlStroke : Stroke;
             var rect = new RectangleF(0, 0, Width, Height);
             bool focusRing = Focused && ShowFocusCues;
             if (focusRing)
@@ -224,10 +322,10 @@ namespace StayAwake
             using (var path = Theme.Rounded(rect, Theme.S(4)))
             using (var brush = new SolidBrush(fill))
                 g.FillPath(brush, path);
-            if (!Enabled)
+            if (!stroke.IsEmpty)
             {
                 using (var path = Theme.Rounded(new RectangleF(rect.X + 0.5f, rect.Y + 0.5f, rect.Width - 1, rect.Height - 1), Theme.S(4)))
-                using (var pen = new Pen(Theme.ControlStroke))
+                using (var pen = new Pen(stroke))
                     g.DrawPath(pen, path);
             }
             TextRenderer.DrawText(g, Text, Font, Rectangle.Round(rect), text,
@@ -235,19 +333,122 @@ namespace StayAwake
         }
     }
 
-    // A Fluent radio button: a 20 px circle, filled with the accent and a dot when chosen.
-    internal class FluentRadio : RadioButton
+    // A Fluent dropdown: a field that shows the current choice and a chevron, and opens a menu
+    // with all choices. Space, Enter, F4 or Alt+Down open it; Up and Down change the choice.
+    // Screen readers see a combo box with the setting's name and the current choice as its value.
+    internal class FluentDropdown : Control
     {
-        private bool hover;
+        private readonly string[] items;
+        private readonly ContextMenuStrip menu;
+        private int selected;
+        private bool hover, open;
+        private int closedAt;
+        public event EventHandler SelectedIndexChanged;
 
-        public FluentRadio()
+        public FluentDropdown(string accessibleName, string[] items)
         {
-            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
+            SetStyle(ControlStyles.StandardDoubleClick, false);
+            this.items = items;
+            AccessibleName = accessibleName;
+            TabStop = true;
+            Font = Theme.Body;
+            closedAt = Environment.TickCount - 10000;
+
+            menu = new ContextMenuStrip { ShowImageMargin = false, ShowCheckMargin = false, Font = Theme.Body, Renderer = new FluentMenuRenderer(), Padding = new Padding(0, Theme.S(4), 0, Theme.S(4)) };
+            for (int i = 0; i < items.Length; i++)
+            {
+                int index = i;
+                menu.Items.Add(new ToolStripMenuItem(items[i], null, delegate { SelectedIndex = index; }));
+            }
+            menu.HandleCreated += delegate { Native.SetSmallRoundCorners(menu.Handle); };
+            menu.Closed += delegate { open = false; closedAt = Environment.TickCount; Invalidate(); };
+        }
+
+        public int SelectedIndex
+        {
+            get { return selected; }
+            set
+            {
+                int v = AwakeLogic.Step(value, 0, items.Length);
+                if (v == selected) return;
+                selected = v;
+                Invalidate();
+                if (IsHandleCreated) AccessibilityNotifyClients(AccessibleEvents.ValueChange, -1);
+                if (SelectedIndexChanged != null) SelectedIndexChanged(this, EventArgs.Empty);
+            }
+        }
+
+        public string SelectedText { get { return items[selected]; } }
+
+        // Wide enough for the current choice, and never narrower than 148 px.
+        public int PreferredWidth
+        {
+            get { return Math.Max(Theme.S(148), Theme.S(12) + Theme.TextWidth(SelectedText, Font) + Theme.S(8) + Theme.S(14) + Theme.S(8) + 1); }
+        }
+
+        public void OpenMenu()
+        {
+            if (!Enabled || open) return;
+            // The menu is at least as wide as the field; the current choice is marked.
+            var basePadding = new Padding(Theme.S(12), Theme.S(7), Theme.S(12), Theme.S(7));
+            int widest = 0;
+            for (int i = 0; i < menu.Items.Count; i++)
+            {
+                var item = (ToolStripMenuItem)menu.Items[i];
+                item.Checked = i == selected;
+                item.Padding = basePadding;
+                widest = Math.Max(widest, item.GetPreferredSize(Size.Empty).Width);
+            }
+            int extra = Width - widest - 2;
+            if (extra > 0)
+                foreach (ToolStripItem item in menu.Items)
+                    item.Padding = new Padding(basePadding.Left, basePadding.Top, basePadding.Right + extra, basePadding.Bottom);
+            open = true;
+            Invalidate();
+            // A list that is wider than the field lines up with the field's right edge, so it
+            // stays inside the window.
+            int left = Math.Min(0, Width - menu.GetPreferredSize(Size.Empty).Width);
+            menu.Show(this, new Point(left, Height + Theme.S(2)));
+            menu.Items[selected].Select();
         }
 
         protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
         protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
         protected override void OnEnabledChanged(EventArgs e) { Invalidate(); base.OnEnabledChanged(e); }
+        protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+        protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button != MouseButtons.Left) return;
+            Focus();
+            // A click on the field while the menu is open has just closed it: leave it closed.
+            if (unchecked(Environment.TickCount - closedAt) < 250) return;
+            OpenMenu();
+        }
+
+        protected override bool IsInputKey(Keys keyData)
+        {
+            Keys key = keyData & Keys.KeyCode;
+            if (key == Keys.Up || key == Keys.Down || key == Keys.Home || key == Keys.End || key == Keys.Enter) return true;
+            return base.IsInputKey(keyData);
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            if (e.KeyCode == Keys.F4 || e.KeyCode == Keys.Space || e.KeyCode == Keys.Enter || (e.Alt && (e.KeyCode == Keys.Down || e.KeyCode == Keys.Up)))
+            {
+                OpenMenu();
+                e.Handled = true;
+            }
+            else if (e.KeyCode == Keys.Down) { SelectedIndex = AwakeLogic.Step(selected, 1, items.Length); e.Handled = true; }
+            else if (e.KeyCode == Keys.Up) { SelectedIndex = AwakeLogic.Step(selected, -1, items.Length); e.Handled = true; }
+            else if (e.KeyCode == Keys.Home) { SelectedIndex = 0; e.Handled = true; }
+            else if (e.KeyCode == Keys.End) { SelectedIndex = items.Length - 1; e.Handled = true; }
+        }
 
         protected override void OnPaint(PaintEventArgs e)
         {
@@ -255,47 +456,133 @@ namespace StayAwake
             g.Clear(Parent != null ? Parent.BackColor : Theme.Card);
             g.SmoothingMode = SmoothingMode.AntiAlias;
 
-            float d = Theme.S(20);
-            float x = 1, y = (Height - d) / 2f;
-            var circle = new RectangleF(x, y, d - 1, d - 1);
-
-            if (Checked)
+            Color fill = !Enabled ? Theme.ControlDisabled : open ? Theme.ControlPressed : hover ? Theme.ControlHover : Theme.Control;
+            Color text = Enabled ? Theme.Fg1 : Theme.FgDisabled;
+            using (var path = Theme.Rounded(new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f), Theme.S(4)))
             {
-                Color fill = Enabled ? Theme.Accent : Theme.FgDisabled;
-                using (var b = new SolidBrush(fill)) g.FillEllipse(b, circle);
-                float dot = Theme.S(hover && Enabled ? 12 : 10);
-                using (var b = new SolidBrush(Enabled ? Theme.OnAccent : Theme.Card))
-                    g.FillEllipse(b, x + (d - 1 - dot) / 2f, y + (d - 1 - dot) / 2f, dot, dot);
+                using (var b = new SolidBrush(fill)) g.FillPath(b, path);
+                using (var p = new Pen(Theme.ControlStroke)) g.DrawPath(p, path);
+                if (Enabled)
+                {
+                    // A slightly stronger bottom stroke, as on Windows 11 controls.
+                    // g.Clip hands out a copy each time, so it is disposed here.
+                    using (var old = g.Clip)
+                    {
+                        g.SetClip(new RectangleF(0, Height - 1, Width, 1));
+                        using (var b = new SolidBrush(Theme.ControlStrokeBottom)) g.FillPath(b, path);
+                        g.Clip = old;
+                    }
+                }
+            }
+
+            int chevron = Theme.S(14);
+            var chevronRect = new Rectangle(Width - Theme.S(8) - chevron, (Height - chevron) / 2, chevron, chevron);
+            var textRect = new Rectangle(Theme.S(12), 0, chevronRect.X - Theme.S(8) - Theme.S(12), Height);
+            TextRenderer.DrawText(g, SelectedText, Font, textRect, text,
+                Theme.PlainText | TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+            Color chevronColor = Enabled ? Theme.Fg2 : Theme.FgDisabled;
+            if (Theme.HasIcons)
+            {
+                Theme.DrawGlyph(g, Theme.GlyphChevronDown, Theme.IconSmall, chevronRect, chevronColor);
             }
             else
             {
-                using (var b = new SolidBrush(hover && Enabled ? Theme.ControlHover : Theme.Control)) g.FillEllipse(b, circle);
-                using (var p = new Pen(Enabled ? Theme.Fg2 : Theme.FgDisabled)) g.DrawEllipse(p, circle);
+                float cx = chevronRect.X + chevron / 2f, cy = chevronRect.Y + chevron / 2f, d = chevron / 4f;
+                using (var p = new Pen(chevronColor, Math.Max(1f, Theme.Scale)))
+                    g.DrawLines(p, new[] { new PointF(cx - d, cy - d / 2), new PointF(cx, cy + d / 2), new PointF(cx + d, cy - d / 2) });
             }
 
             if (Focused && ShowFocusCues)
-                using (var p = new Pen(Theme.Fg1, 2f))
-                    g.DrawEllipse(p, x - 2, y - 2, d + 3, d + 3);
+                using (var ring = Theme.Rounded(new RectangleF(1, 1, Width - 2, Height - 2), Theme.S(4)))
+                using (var pen = new Pen(Theme.Fg1, 2f))
+                    g.DrawPath(pen, ring);
+        }
 
-            var textRect = new Rectangle((int)(d + Theme.S(10)), 0, Width - (int)(d + Theme.S(10)), Height);
-            TextRenderer.DrawText(g, Text, Font, textRect, Enabled ? Theme.Fg1 : Theme.FgDisabled,
-                TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+        protected override AccessibleObject CreateAccessibilityInstance() { return new DropdownAccessible(this); }
+
+        private sealed class DropdownAccessible : ControlAccessibleObject
+        {
+            private readonly FluentDropdown owner;
+
+            public DropdownAccessible(FluentDropdown owner) : base(owner) { this.owner = owner; }
+
+            public override AccessibleRole Role { get { return AccessibleRole.ComboBox; } }
+
+            public override string Value
+            {
+                get { return owner.SelectedText; }
+                set { }
+            }
+
+            public override string DefaultAction { get { return "Open"; } }
+
+            public override void DoDefaultAction() { owner.OpenMenu(); }
+
+            public override AccessibleStates State
+            {
+                get { return base.State | AccessibleStates.HasPopup | (owner.open ? AccessibleStates.Expanded : AccessibleStates.Collapsed); }
+            }
         }
     }
 
-    // A Fluent check box: a 20 px square with 4 px corners, filled with the accent and a tick when on.
-    internal class FluentCheck : CheckBox
+    // A Fluent toggle switch: "On" or "Off" in words, then a 40 x 20 px track with a thumb, filled
+    // with the accent when on. A click with the left mouse button or Space toggles it. Screen
+    // readers see a check button.
+    internal class FluentSwitch : Control
     {
-        private bool hover;
+        private bool isOn, hover;
+        public event EventHandler CheckedChanged;
 
-        public FluentCheck()
+        public FluentSwitch(string accessibleName)
         {
-            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
+            SetStyle(ControlStyles.StandardDoubleClick, false);
+            AccessibleName = accessibleName;
+            TabStop = true;
+            Font = Theme.Body;
+        }
+
+        public bool Checked
+        {
+            get { return isOn; }
+            set
+            {
+                if (value == isOn) return;
+                isOn = value;
+                Invalidate();
+                if (IsHandleCreated) AccessibilityNotifyClients(AccessibleEvents.StateChange, -1);
+                if (CheckedChanged != null) CheckedChanged(this, EventArgs.Empty);
+            }
+        }
+
+        // Room for the longer of the two words, the track, and 4 px around for the focus ring.
+        public Size PreferredSwitchSize
+        {
+            get
+            {
+                int words = Math.Max(Theme.TextWidth("On", Font), Theme.TextWidth("Off", Font));
+                return new Size(Theme.S(4) + words + Theme.S(10) + Theme.S(40) + Theme.S(4), Theme.S(28));
+            }
         }
 
         protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
         protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
-        protected override void OnEnabledChanged(EventArgs e) { Invalidate(); base.OnEnabledChanged(e); }
+        protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
+        protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
+        protected override void OnMouseDown(MouseEventArgs e) { Focus(); base.OnMouseDown(e); }
+
+        // Only the left button: a right or middle click changes nothing.
+        protected override void OnMouseClick(MouseEventArgs e)
+        {
+            if (e.Button == MouseButtons.Left) Checked = !Checked;
+            base.OnMouseClick(e);
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            if (e.KeyCode == Keys.Space) { Checked = !Checked; e.Handled = true; }
+        }
 
         protected override void OnPaint(PaintEventArgs e)
         {
@@ -303,42 +590,58 @@ namespace StayAwake
             g.Clear(Parent != null ? Parent.BackColor : Theme.Card);
             g.SmoothingMode = SmoothingMode.AntiAlias;
 
-            float d = Theme.S(20);
-            float x = 1, y = (Height - d) / 2f;
-            var box = new RectangleF(x, y, d - 1, d - 1);
-
-            using (var path = Theme.Rounded(box, Theme.S(4)))
+            float w = Theme.S(40), h = Theme.S(20);
+            float x = Width - Theme.S(4) - w, y = (Height - h) / 2f;
+            using (var track = Theme.Rounded(new RectangleF(x + 0.5f, y + 0.5f, w - 1, h - 1), (h - 1) / 2f))
             {
-                if (Checked)
+                if (isOn)
                 {
-                    using (var b = new SolidBrush(Enabled ? Theme.Accent : Theme.FgDisabled)) g.FillPath(b, path);
-                    using (var p = new Pen(Enabled ? Theme.OnAccent : Theme.Card, Theme.S(2)))
-                    {
-                        p.StartCap = p.EndCap = LineCap.Round;
-                        p.LineJoin = LineJoin.Round;
-                        g.DrawLines(p, new[]
-                        {
-                            new PointF(x + d * 0.27f, y + d * 0.52f),
-                            new PointF(x + d * 0.43f, y + d * 0.68f),
-                            new PointF(x + d * 0.73f, y + d * 0.34f)
-                        });
-                    }
+                    using (var b = new SolidBrush(hover ? Theme.AccentHover : Theme.Accent)) g.FillPath(b, track);
                 }
                 else
                 {
-                    using (var b = new SolidBrush(hover && Enabled ? Theme.ControlHover : Theme.Control)) g.FillPath(b, path);
-                    using (var p = new Pen(Enabled ? Theme.Fg2 : Theme.FgDisabled)) g.DrawPath(p, path);
+                    using (var p = new Pen(hover ? Theme.Fg1 : Theme.Fg2)) g.DrawPath(p, track);
                 }
             }
+            float thumb = Theme.S(hover ? 14 : 12);
+            float thumbX = isOn ? x + w - Theme.S(4) - Theme.S(12) - (thumb - Theme.S(12)) / 2f : x + Theme.S(4) - (thumb - Theme.S(12)) / 2f;
+            using (var b = new SolidBrush(isOn ? Theme.OnAccent : hover ? Theme.Fg1 : Theme.Fg2))
+                g.FillEllipse(b, thumbX, y + (h - thumb) / 2f, thumb, thumb);
+
+            var textRect = new Rectangle(Theme.S(4), 0, (int)x - Theme.S(10) - Theme.S(4), Height);
+            TextRenderer.DrawText(g, isOn ? "On" : "Off", Font, textRect, Theme.Fg1,
+                Theme.PlainText | TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter | TextFormatFlags.Right);
 
             if (Focused && ShowFocusCues)
-                using (var path = Theme.Rounded(new RectangleF(x - 2, y - 2, d + 3, d + 3), Theme.S(6)))
-                using (var p = new Pen(Theme.Fg1, 2f))
-                    g.DrawPath(p, path);
+                using (var ring = Theme.Rounded(new RectangleF(1, 1, Width - 2, Height - 2), Theme.S(4)))
+                using (var pen = new Pen(Theme.Fg1, 2f))
+                    g.DrawPath(pen, ring);
+        }
 
-            var textRect = new Rectangle((int)(d + Theme.S(10)), 0, Width - (int)(d + Theme.S(10)), Height);
-            TextRenderer.DrawText(g, Text, Font, textRect, Enabled ? Theme.Fg1 : Theme.FgDisabled,
-                TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+        protected override AccessibleObject CreateAccessibilityInstance() { return new SwitchAccessible(this); }
+
+        private sealed class SwitchAccessible : ControlAccessibleObject
+        {
+            private readonly FluentSwitch owner;
+
+            public SwitchAccessible(FluentSwitch owner) : base(owner) { this.owner = owner; }
+
+            public override AccessibleRole Role { get { return AccessibleRole.CheckButton; } }
+
+            public override string Value
+            {
+                get { return owner.Checked ? "On" : "Off"; }
+                set { }
+            }
+
+            public override string DefaultAction { get { return owner.Checked ? "Uncheck" : "Check"; } }
+
+            public override void DoDefaultAction() { owner.Checked = !owner.Checked; }
+
+            public override AccessibleStates State
+            {
+                get { return owner.Checked ? base.State | AccessibleStates.Checked : base.State; }
+            }
         }
     }
 
@@ -374,7 +677,8 @@ namespace StayAwake
     }
 
     // A Fluent number box: rounded field, stronger bottom stroke, accent underline while focused.
-    // Up and Down (and the mouse wheel) change the value.
+    // Up and Down (and the mouse wheel) change the value. Only the text box inside takes the
+    // keyboard focus: the frame around it is not a Tab stop, so Tab and Shift+Tab pass through.
     internal class NumberBox : Control
     {
         private readonly TextBox box;
@@ -385,6 +689,8 @@ namespace StayAwake
         public NumberBox(string accessibleName)
         {
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            SetStyle(ControlStyles.Selectable, false);
+            TabStop = false;
             box = new TextBox { BorderStyle = BorderStyle.None, TextAlign = HorizontalAlignment.Center, AccessibleName = accessibleName, MaxLength = 3 };
             AccessibleName = accessibleName;
             Controls.Add(box);
@@ -454,19 +760,30 @@ namespace StayAwake
                 if (Enabled)
                 {
                     // Bottom stroke: strong at rest, a 2 px accent line while focused.
-                    var old = g.Clip;
+                    // g.Clip hands out a copy each time, so it is disposed here.
                     float lineH = box.Focused ? Theme.S(2) : 1;
-                    g.SetClip(new RectangleF(0, Height - lineH, Width, lineH));
-                    using (var b = new SolidBrush(box.Focused ? Theme.Accent : Theme.ControlStrokeStrong)) g.FillPath(b, path);
-                    g.Clip = old;
+                    using (var old = g.Clip)
+                    {
+                        g.SetClip(new RectangleF(0, Height - lineH, Width, lineH));
+                        using (var b = new SolidBrush(box.Focused ? Theme.Accent : Theme.ControlStrokeStrong)) g.FillPath(b, path);
+                        g.Clip = old;
+                    }
                 }
             }
         }
 
         protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); box.Focus(); }
+
+        // A click on the frame around the text box puts the cursor in the text box.
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button == MouseButtons.Left && box.Enabled) box.Focus();
+        }
     }
 
-    // Tray menu in Fluent style: flyout colours, rounded hover highlight, rounded corners on Windows 11.
+    // Menus in Fluent style (the tray menu and the dropdown lists): flyout colours, rounded hover
+    // highlight, an accent mark on the chosen item, rounded corners on Windows 11.
     internal class FluentMenuRenderer : ToolStripProfessionalRenderer
     {
         protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e) { e.Graphics.Clear(Theme.Flyout); }
@@ -479,15 +796,28 @@ namespace StayAwake
 
         protected override void OnRenderImageMargin(ToolStripRenderEventArgs e) { }
 
+        protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e) { }
+
         protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
         {
-            if (!e.Item.Selected || !e.Item.Enabled) return;
+            var menuItem = e.Item as ToolStripMenuItem;
+            bool chosen = menuItem != null && menuItem.Checked;
+            bool hot = e.Item.Selected && e.Item.Enabled;
+            if (!hot && !chosen) return;
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             var r = new RectangleF(Theme.S(4), 1, e.Item.Width - Theme.S(8), e.Item.Height - 2);
             using (var path = Theme.Rounded(r, Theme.S(4)))
-            using (var b = new SolidBrush(Theme.SubtleHover))
+            using (var b = new SolidBrush(hot ? Theme.SubtleHover : Theme.SubtleSelected))
                 g.FillPath(b, path);
+            if (chosen)
+            {
+                // The chosen item: a short accent bar at the left, as in Windows 11 lists.
+                float barH = Theme.S(16), barW = Theme.S(3);
+                using (var bar = Theme.Rounded(new RectangleF(Theme.S(4), (e.Item.Height - barH) / 2f, barW, barH), barW / 2f))
+                using (var b = new SolidBrush(Theme.Accent))
+                    g.FillPath(b, bar);
+            }
         }
 
         protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
@@ -507,26 +837,24 @@ namespace StayAwake
     public class MainForm : Form
     {
         private readonly Card heroCard;
-        private readonly Card optionsCard;
-        private readonly Card updateCard;
-        private readonly Label lblUpdate;
+        private readonly MessageBar updateBar;
+        private readonly Card keepCard;
+        private readonly Card durationCard;
+        private readonly Card screenCard;
+        private readonly Card startOnOpenCard;
         private readonly FluentButton btnRestart;
         private readonly ToolStripMenuItem trayUpdate;
         private readonly Updater updater;
-        private readonly Label lblBig;
-        private readonly Label lblDetail;
-        private readonly Label lblKeepAwake;
-        private readonly Label lblScreen;
-        private readonly Label lblH;
-        private readonly Label lblM;
-        private readonly FluentRadio rbUnlimited;
-        private readonly FluentRadio rbDuration;
+        private readonly FluentLabel lblBig;
+        private readonly FluentLabel lblDetail;
+        private readonly FluentLabel lblH;
+        private readonly FluentLabel lblM;
+        private readonly FluentLabel lblVersion;
+        private readonly FluentDropdown ddKeepAwake;
+        private readonly FluentDropdown ddScreen;
         private readonly NumberBox nudHours;
         private readonly NumberBox nudMinutes;
-        private readonly FluentRadio rbScreenTimeout;
-        private readonly FluentRadio rbScreenOffNow;
-        private readonly FluentRadio rbScreenOn;
-        private readonly FluentCheck cbStartOnOpen;
+        private readonly FluentSwitch swStartOnOpen;
         private readonly FluentButton btnStartStop;
         private readonly Timer tick;
         private readonly NotifyIcon tray;
@@ -536,19 +864,29 @@ namespace StayAwake
         private readonly Icon iconActive;
         private readonly Icon trayIdle;
         private readonly Icon trayActive;
+        private readonly int pad, cardW, heroTextW;
 
         private bool active;
+        // Start and end are kept in UTC, so a change of the clock for summer time or another
+        // time zone does not move the end. Only the "Until ..." texts show local time.
         private DateTime startTime;
         private DateTime? endTime;
+        private bool updateSaved;
         private bool reallyExit;
+        private bool showUpdate;
+        private bool layoutPending;
 
-        public MainForm()
+        // previewUpdate: only for scripts\screenshots.ps1, shows the update notice for that version
+        // without an update being there.
+        // resume: the session to carry on with after "Restart to update", or null.
+        internal MainForm(string previewUpdate, ResumeState resume)
         {
             Text = "Stay Awake";
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
             AutoScaleMode = AutoScaleMode.None;
+            DoubleBuffered = true;
             Font = Theme.Body;
 
             iconIdle = LoadIcon("icon-idle.ico", Size.Empty);
@@ -558,58 +896,66 @@ namespace StayAwake
             Icon = iconIdle;
 
             Func<float, int> S = Theme.S;
-            int pad = S(20), inner = S(16), cardW = S(340);
+            pad = S(16);
+            cardW = S(368);
 
-            // Hero card: the state in Title Large, Start or Stop as the card's action, then what it means.
-            heroCard = new Card { Location = new Point(pad, pad), Size = new Size(cardW, S(172)) };
-            lblBig = new Label { Font = Theme.TitleLarge, Location = new Point(inner, S(14)), Size = new Size(cardW - 2 * inner, S(42)), TextAlign = ContentAlignment.MiddleLeft };
-            btnStartStop = new FluentButton { Font = Theme.BodyStrong, Location = new Point(inner, S(64)), Size = new Size(cardW - 2 * inner, S(40)) };
+            // Status card: the state in Title Large with what it means under it, and Start or Stop
+            // as the card's action at the right.
+            heroCard = new Card { Radius = 8, TabIndex = 0 };
+            heroTextW = cardW - 2 * S(20) - S(16) - S(96);
+            lblBig = new FluentLabel { Font = Theme.TitleLarge };
+            lblDetail = new FluentLabel { Font = Theme.Caption, Wrap = true };
+            btnStartStop = new FluentButton { Font = Theme.BodyStrong, Size = new Size(S(96), S(36)) };
             btnStartStop.Click += delegate { if (active) StopAwake(); else StartAwake(); };
-            lblDetail = new Label { Location = new Point(inner, S(114)), Size = new Size(cardW - 2 * inner, S(44)) };
-            heroCard.Controls.AddRange(new Control[] { lblBig, btnStartStop, lblDetail });
+            heroCard.Controls.AddRange(new Control[] { lblBig, lblDetail, btnStartStop });
 
-            // Options card: how long, and what the screen does.
-            optionsCard = new Card { Location = new Point(pad, pad + S(172) + S(12)), Size = new Size(cardW, S(296)) };
-            int rowW = cardW - 2 * inner;
-            lblKeepAwake = new Label { Text = "Keep awake", Font = Theme.BodyStrong, Location = new Point(inner, S(14)), Size = new Size(rowW, S(22)) };
-            rbUnlimited = new FluentRadio { Text = "Unlimited (until stopped)", Location = new Point(inner, S(40)), Size = new Size(rowW, S(32)), Checked = true };
-            rbDuration = new FluentRadio { Text = "For", Location = new Point(inner, S(74)), Size = new Size(S(70), S(32)) };
-            nudHours = new NumberBox("Hours") { Location = new Point(inner + S(72), S(74)), Size = new Size(S(56), S(32)), Minimum = 0, Maximum = 999, Font = Theme.Body };
-            lblH = new Label { Text = "h", Location = new Point(inner + S(132), S(74)), Size = new Size(S(20), S(32)), TextAlign = ContentAlignment.MiddleLeft };
-            nudMinutes = new NumberBox("Minutes") { Location = new Point(inner + S(154), S(74)), Size = new Size(S(56), S(32)), Minimum = 0, Maximum = 59, Font = Theme.Body };
-            lblM = new Label { Text = "min", Location = new Point(inner + S(214), S(74)), Size = new Size(S(40), S(32)), TextAlign = ContentAlignment.MiddleLeft };
+            // Update notice: a message bar, shown only when a new version is there (Updater.cs).
+            // ShowUpdateNotice gives the button its text: "Restart", or "Download" when the new
+            // version could not be saved next to the app.
+            updateBar = new MessageBar { Visible = false, TabIndex = 1 };
+            btnRestart = new FluentButton { Font = Theme.BodyStrong };
+            btnRestart.Click += delegate { RestartToUpdate(); };
+            updateBar.Controls.Add(btnRestart);
+
+            // One setting card per option. How long:
+            keepCard = new Card { Glyph = Theme.GlyphClock, Title = "Keep awake", TabIndex = 2 };
+            ddKeepAwake = new FluentDropdown("Keep awake", AwakeLogic.KeepAwakeChoices);
+            keepCard.Controls.Add(ddKeepAwake);
+
+            // The hours and minutes, only there while "For a set time" is chosen.
+            durationCard = new Card { Title = "Duration", Visible = false, TabIndex = 3 };
+            nudHours = new NumberBox("Hours") { Size = new Size(S(52), S(32)), Minimum = 0, Maximum = 999, Font = Theme.Body, TabIndex = 0 };
+            lblH = new FluentLabel { Text = "h", Font = Theme.Caption };
+            nudMinutes = new NumberBox("Minutes") { Size = new Size(S(52), S(32)), Minimum = 0, Maximum = 59, Font = Theme.Body, TabIndex = 1 };
+            lblM = new FluentLabel { Text = "min", Font = Theme.Caption };
             nudHours.Value = 1;
             nudMinutes.Value = 0;
+            durationCard.Controls.AddRange(new Control[] { nudHours, lblH, nudMinutes, lblM });
 
-            // The screen options are their own radio group, so they sit in a borderless panel.
-            var screenGroup = new Panel { Location = new Point(inner, S(120)), Size = new Size(rowW, S(126)) };
-            lblScreen = new Label { Text = "Screen", Font = Theme.BodyStrong, Location = new Point(0, 0), Size = new Size(rowW, S(22)) };
-            rbScreenTimeout = new FluentRadio { Text = "Turn off after normal time-out", Location = new Point(0, S(26)), Size = new Size(rowW, S(32)) };
-            rbScreenOffNow = new FluentRadio { Text = "Turn off now", Location = new Point(0, S(60)), Size = new Size(rowW, S(32)) };
-            rbScreenOn = new FluentRadio { Text = "Keep screen on", Location = new Point(0, S(94)), Size = new Size(rowW, S(32)), Checked = true };
-            screenGroup.Controls.AddRange(new Control[] { lblScreen, rbScreenTimeout, rbScreenOffNow, rbScreenOn });
+            // What the screen does.
+            screenCard = new Card { Glyph = Theme.GlyphScreen, Title = "Screen", TabIndex = 4 };
+            ddScreen = new FluentDropdown("Screen", AwakeLogic.ScreenChoices);
+            ddScreen.SelectedIndex = AwakeLogic.ScreenOn;
+            screenCard.Controls.Add(ddScreen);
 
             // Remembered between runs: start keeping awake as soon as the app opens.
-            cbStartOnOpen = new FluentCheck { Text = "Start automatically when opened", Location = new Point(inner, S(252)), Size = new Size(rowW, S(32)), Checked = Settings.StartOnOpen };
-            cbStartOnOpen.CheckedChanged += delegate { Settings.StartOnOpen = cbStartOnOpen.Checked; };
+            startOnOpenCard = new Card { Glyph = Theme.GlyphPower, Title = "Start automatically when opened", TabIndex = 5 };
+            swStartOnOpen = new FluentSwitch("Start automatically when opened") { Checked = Settings.StartOnOpen };
+            swStartOnOpen.Size = swStartOnOpen.PreferredSwitchSize;
+            swStartOnOpen.CheckedChanged += delegate { Settings.StartOnOpen = swStartOnOpen.Checked; };
+            startOnOpenCard.Controls.Add(swStartOnOpen);
 
-            optionsCard.Controls.AddRange(new Control[] { lblKeepAwake, rbUnlimited, rbDuration, nudHours, lblH, nudMinutes, lblM, screenGroup, cbStartOnOpen });
-            rbDuration.CheckedChanged += delegate { UpdateUi(); };
+            lblVersion = new FluentLabel { Font = Theme.Caption, Text = AwakeLogic.VersionText(Assembly.GetExecutingAssembly().GetName().Version) };
+
+            ddKeepAwake.SelectedIndexChanged += delegate { UpdateUi(); };
+            ddScreen.SelectedIndexChanged += delegate { UpdateUi(); };
             nudHours.ValueChanged += delegate { UpdateUi(); };
             nudMinutes.ValueChanged += delegate { UpdateUi(); };
-            // Typing in a duration field chooses "For".
-            nudHours.Enter += delegate { if (!active) rbDuration.Checked = true; };
-            nudMinutes.Enter += delegate { if (!active) rbDuration.Checked = true; };
+            // Typing in a duration field chooses "For a set time".
+            nudHours.Enter += delegate { if (!active) ddKeepAwake.SelectedIndex = AwakeLogic.Timed; };
+            nudMinutes.Enter += delegate { if (!active) ddKeepAwake.SelectedIndex = AwakeLogic.Timed; };
 
-            // Update card: shown only when a new version is downloaded (Updater.cs).
-            updateCard = new Card { Location = new Point(pad, optionsCard.Bottom + S(12)), Size = new Size(cardW, S(104)), Visible = false };
-            lblUpdate = new Label { Location = new Point(inner, S(12)), Size = new Size(rowW, S(36)) };
-            btnRestart = new FluentButton { Text = "Restart", AccessibleName = "Restart to update", Font = Theme.BodyStrong, Location = new Point(inner, S(52)), Size = new Size(rowW, S(36)) };
-            btnRestart.Click += delegate { RestartToUpdate(); };
-            updateCard.Controls.AddRange(new Control[] { lblUpdate, btnRestart });
-
-            Controls.AddRange(new Control[] { heroCard, optionsCard, updateCard });
-            ClientSize = new Size(cardW + 2 * pad, optionsCard.Bottom + pad);
+            Controls.AddRange(new Control[] { heroCard, updateBar, keepCard, durationCard, screenCard, startOnOpenCard, lblVersion });
 
             tick = new Timer { Interval = 1000 };
             tick.Tick += OnTick;
@@ -640,27 +986,120 @@ namespace StayAwake
             updater = new Updater(this, OnUpdateReady);
             updater.Start();
 
-            if (cbStartOnOpen.Checked) StartAwake();
+            if (previewUpdate != null) ShowUpdateNotice(previewUpdate, true);
+            if (resume != null) ResumeAwake(resume);
+            else if (swStartOnOpen.Checked) StartAwake();
         }
 
-        // A new version is downloaded: offer "Restart"; otherwise it installs when the app exits.
-        private void OnUpdateReady(string version)
+        // Puts everything in its place from top to bottom and makes the window fit. The status
+        // card grows with its text, and the update notice and the Duration row come and go.
+        private void Relayout()
         {
-            lblUpdate.Text = "Version " + version + " is ready to install.";
-            trayUpdate.Text = "Restart to update to " + version;
-            trayUpdate.Visible = true;
-            if (!updateCard.Visible)
+            // A minimized window keeps its size; the layout is done when it is shown again.
+            if (WindowState == FormWindowState.Minimized) { layoutPending = true; return; }
+            layoutPending = false;
+            Func<float, int> S = Theme.S;
+            SuspendLayout();
+            int y = S(12);
+
+            int detailH = Math.Max(S(16), Theme.TextHeight(lblDetail.Text, lblDetail.Font, heroTextW));
+            int heroH = S(20) + S(36) + S(2) + detailH + S(20);
+            heroCard.SetBounds(pad, y, cardW, heroH);
+            lblBig.SetBounds(S(20), S(20), heroTextW, S(36));
+            lblDetail.SetBounds(S(20), S(20) + S(36) + S(2), heroTextW, detailH);
+            btnStartStop.Location = new Point(cardW - S(20) - btnStartStop.Width, (heroH - btnStartStop.Height) / 2);
+            y += heroH;
+
+            updateBar.Visible = showUpdate;
+            if (showUpdate)
             {
-                updateCard.Visible = true;
-                ClientSize = new Size(ClientSize.Width, updateCard.Bottom + Theme.S(20));
+                y += S(8);
+                updateBar.SetBounds(pad, y, cardW, S(48));
+                btnRestart.Location = new Point(cardW - S(8) - btnRestart.Width, (S(48) - btnRestart.Height) / 2);
+                y += S(48);
             }
-            if (!Visible)
-                tray.ShowBalloonTip(3000, "Stay Awake", "Version " + version + " is ready. It installs when you exit, or right-click this icon and choose Restart to update.", ToolTipIcon.Info);
+
+            y += S(12);
+            keepCard.SetBounds(pad, y, cardW, S(64));
+            PlaceAtRight(keepCard, ddKeepAwake);
+            y += S(64) + S(4);
+
+            bool timed = ddKeepAwake.SelectedIndex == AwakeLogic.Timed;
+            durationCard.Visible = timed;
+            if (timed)
+            {
+                durationCard.SetBounds(pad, y, cardW, S(52));
+                int x = cardW - S(16);
+                x = PlaceLeftOf(x, lblM, Theme.TextWidth(lblM.Text, lblM.Font) + 1, S(16));
+                x = PlaceLeftOf(x - S(16), nudMinutes, nudMinutes.Width, nudMinutes.Height);
+                x = PlaceLeftOf(x - S(16), lblH, Theme.TextWidth(lblH.Text, lblH.Font) + 1, S(16));
+                PlaceLeftOf(x - S(16), nudHours, nudHours.Width, nudHours.Height);
+                y += S(52) + S(4);
+            }
+
+            screenCard.SetBounds(pad, y, cardW, S(64));
+            PlaceAtRight(screenCard, ddScreen);
+            y += S(64) + S(4);
+
+            startOnOpenCard.SetBounds(pad, y, cardW, S(64));
+            swStartOnOpen.Location = new Point(cardW - S(16) + S(4) - swStartOnOpen.Width, (S(64) - swStartOnOpen.Height) / 2);
+            y += S(64);
+
+            y += S(8);
+            lblVersion.SetBounds(pad, y, cardW, S(16));
+            y += S(16) + S(12);
+
+            ClientSize = new Size(cardW + 2 * pad, y);
+            ResumeLayout(false);
         }
 
+        // A dropdown at the right of its card, as wide as its choice needs and the title allows.
+        private static void PlaceAtRight(Card card, FluentDropdown dropdown)
+        {
+            int room = card.Width - Theme.S(16) - card.TitleRight - Theme.S(16);
+            int w = Math.Min(dropdown.PreferredWidth, room);
+            dropdown.SetBounds(card.Width - Theme.S(16) - w, (card.Height - Theme.S(32)) / 2, w, Theme.S(32));
+        }
+
+        // In the Duration row, from right to left. Returns the control's left edge.
+        private int PlaceLeftOf(int right, Control c, int width, int height)
+        {
+            c.SetBounds(right - width, (Theme.S(52) - height) / 2, width, height);
+            return right - width;
+        }
+
+        // A new version is there. saved: it is downloaded next to the app, so offer "Restart"
+        // (otherwise it installs when the app exits). Not saved (the app's folder cannot be
+        // written to): offer "Download", which opens the release page.
+        private void OnUpdateReady(string version, bool saved)
+        {
+            ShowUpdateNotice(version, saved);
+            if (!Visible)
+                tray.ShowBalloonTip(3000, "Stay Awake", AwakeLogic.UpdateBalloon(version, saved), ToolTipIcon.Info);
+        }
+
+        private void ShowUpdateNotice(string version, bool saved)
+        {
+            updateSaved = saved;
+            updateBar.Message = AwakeLogic.UpdateMessage(version, saved);
+            btnRestart.Text = AwakeLogic.UpdateButton(saved);
+            btnRestart.AccessibleName = AwakeLogic.UpdateButtonName(saved);
+            btnRestart.Size = new Size(Theme.TextWidth(btnRestart.Text, Theme.BodyStrong) + Theme.S(34), Theme.S(32));
+            updateBar.ReservedRight = Theme.S(8) + btnRestart.Width + Theme.S(12);
+            updateBar.Invalidate();
+            trayUpdate.Text = AwakeLogic.UpdateMenuText(version, saved);
+            trayUpdate.Visible = true;
+            showUpdate = true;
+            Relayout();
+        }
+
+        // "Restart": installs and starts the new version, which carries on with the session that
+        // is running now. "Download": opens the release page.
         private void RestartToUpdate()
         {
-            if (!updater.InstallAndRestart()) return;
+            if (!updateSaved) { updater.OpenReleasePage(); return; }
+            string arguments = active ? AwakeLogic.ResumeArguments(endTime, ddScreen.SelectedIndex) : "";
+            if (!updater.InstallAndRestart(arguments)) return;
             reallyExit = true;
             Close();
         }
@@ -683,25 +1122,21 @@ namespace StayAwake
         private void ApplyTheme()
         {
             BackColor = Theme.App;
-            foreach (var card in new[] { heroCard, optionsCard, updateCard })
-            {
+            heroCard.BackColor = Theme.Hero;
+            lblBig.BackColor = lblDetail.BackColor = Theme.Hero;
+            lblBig.ForeColor = Theme.Fg1;
+            lblDetail.ForeColor = Theme.Fg2;
+            updateBar.BackColor = Theme.SuccessFill;
+            foreach (var card in new[] { keepCard, durationCard, screenCard, startOnOpenCard })
                 card.BackColor = Theme.Card;
-                ApplyColors(card);
-                card.Invalidate(true);
-            }
+            lblH.BackColor = lblM.BackColor = Theme.Card;
+            nudHours.ApplyColors();
+            nudMinutes.ApplyColors();
+            lblVersion.BackColor = Theme.App;
+            lblVersion.ForeColor = Theme.Fg2;
+            Invalidate(true);
             if (IsHandleCreated) Native.SetDarkTitleBar(Handle, Theme.Dark);
             menu.Invalidate();
-        }
-
-        private static void ApplyColors(Control parent)
-        {
-            foreach (Control c in parent.Controls)
-            {
-                if (c is Label) { c.BackColor = Theme.Card; if (c.ForeColor != Theme.Success) c.ForeColor = Theme.Fg1; }
-                else if (c is NumberBox) ((NumberBox)c).ApplyColors();
-                else if (c is Panel) { c.BackColor = Theme.Card; ApplyColors(c); }
-                c.Invalidate();
-            }
         }
 
         protected override void OnHandleCreated(EventArgs e)
@@ -710,31 +1145,41 @@ namespace StayAwake
             Native.SetDarkTitleBar(Handle, Theme.Dark);
         }
 
-        private TimeSpan ChosenDuration()
-        {
-            return new TimeSpan(nudHours.Value, nudMinutes.Value, 0);
-        }
-
         private void StartAwake()
         {
-            if (rbDuration.Checked)
+            if (ddKeepAwake.SelectedIndex == AwakeLogic.Timed)
             {
-                var span = ChosenDuration();
+                var span = AwakeLogic.Duration(nudHours.Value, nudMinutes.Value);
                 if (span.TotalMinutes < 1) return; // Start is disabled then; this covers the tray item.
-                endTime = DateTime.Now + span;
+                endTime = DateTime.UtcNow + span;
             }
             else
             {
                 endTime = null;
             }
 
+            BeginAwake();
+
+            if (ddScreen.SelectedIndex == AwakeLogic.ScreenOffNow) TurnScreenOff();
+        }
+
+        // After "Restart to update": carry on with the session the previous version was running.
+        // The screen is not turned off again; the person has just clicked Restart.
+        private void ResumeAwake(ResumeState resume)
+        {
+            ddScreen.SelectedIndex = resume.Screen;
+            ddKeepAwake.SelectedIndex = resume.EndUtc.HasValue ? AwakeLogic.Timed : AwakeLogic.UntilStopped;
+            endTime = resume.EndUtc;
+            BeginAwake();
+        }
+
+        private void BeginAwake()
+        {
             active = true;
-            startTime = DateTime.Now;
+            startTime = DateTime.UtcNow;
             ApplyExecutionState();
             tick.Start();
             UpdateUi();
-
-            if (rbScreenOffNow.Checked) TurnScreenOff();
         }
 
         private void StopAwake()
@@ -749,14 +1194,14 @@ namespace StayAwake
         private void ApplyExecutionState()
         {
             var flags = Native.ExecutionState.Continuous | Native.ExecutionState.SystemRequired;
-            if (rbScreenOn.Checked) flags |= Native.ExecutionState.DisplayRequired;
+            if (ddScreen.SelectedIndex == AwakeLogic.ScreenOn) flags |= Native.ExecutionState.DisplayRequired;
             Native.SetThreadExecutionState(flags);
         }
 
         private void OnTick(object sender, EventArgs e)
         {
             if (!active) return;
-            if (endTime.HasValue && DateTime.Now >= endTime.Value)
+            if (endTime.HasValue && DateTime.UtcNow >= endTime.Value)
             {
                 StopAwake();
                 tray.ShowBalloonTip(3000, "Stay Awake", "Time is up. Normal power settings are back.", ToolTipIcon.Info);
@@ -768,76 +1213,55 @@ namespace StayAwake
 
         private void UpdateUi()
         {
-            bool canStart = active || !rbDuration.Checked || ChosenDuration().TotalMinutes >= 1;
+            bool canStart = AwakeLogic.CanStart(active, ddKeepAwake.SelectedIndex, nudHours.Value, nudMinutes.Value);
 
+            // Start is the primary action in the accent colour; Stop and Restart are neutral buttons.
             btnStartStop.Text = active ? "Stop" : "Start";
             btnStartStop.AccessibleName = active ? "Stop" : "Start";
             btnStartStop.Enabled = canStart;
-            btnStartStop.Fill = active ? Theme.Stop : Theme.Start;
-            btnStartStop.FillHover = active ? Theme.StopHover : Theme.StartHover;
-            btnStartStop.FillPressed = active ? Theme.StopPressed : Theme.StartPressed;
-            btnStartStop.TextColor = Color.White;
+            btnStartStop.Fill = active ? Theme.Control : Theme.Accent;
+            btnStartStop.FillHover = active ? Theme.ControlHover : Theme.AccentHover;
+            btnStartStop.FillPressed = active ? Theme.ControlPressed : Theme.AccentPressed;
+            btnStartStop.TextColor = active ? Theme.Fg1 : Theme.OnAccent;
+            btnStartStop.Stroke = active ? Theme.ButtonStroke : Color.Empty;
             btnStartStop.Invalidate();
-            btnRestart.Fill = Theme.Start;
-            btnRestart.FillHover = Theme.StartHover;
-            btnRestart.FillPressed = Theme.StartPressed;
-            btnRestart.TextColor = Color.White;
+            btnRestart.Fill = Theme.Control;
+            btnRestart.FillHover = Theme.ControlHover;
+            btnRestart.FillPressed = Theme.ControlPressed;
+            btnRestart.TextColor = Theme.Fg1;
+            btnRestart.Stroke = Theme.ButtonStroke;
             btnRestart.Invalidate();
 
             trayStartStop.Text = active ? "Stop" : "Start";
             trayStartStop.Enabled = canStart;
-            rbUnlimited.Enabled = rbDuration.Enabled = !active;
+            ddKeepAwake.Enabled = ddScreen.Enabled = !active;
             nudHours.Enabled = nudMinutes.Enabled = !active;
-            lblH.ForeColor = lblM.ForeColor = active ? Theme.FgDisabled : Theme.Fg1;
-            rbScreenTimeout.Enabled = rbScreenOffNow.Enabled = rbScreenOn.Enabled = !active;
+            lblH.ForeColor = lblM.ForeColor = active ? Theme.FgDisabled : Theme.Fg2;
             Icon = active ? iconActive : iconIdle;
             tray.Icon = active ? trayActive : trayIdle;
             UpdateStatusText();
-        }
-
-        private static string Clock(TimeSpan t)
-        {
-            if (t < TimeSpan.Zero) t = TimeSpan.Zero;
-            return string.Format("{0}:{1:00}:{2:00}", (int)t.TotalHours, t.Minutes, t.Seconds);
+            Relayout();
         }
 
         private void UpdateStatusText()
         {
-            string big, detail;
-            if (!active)
-            {
-                big = "Off";
-                detail = rbDuration.Checked && ChosenDuration().TotalMinutes < 1
-                    ? "Choose at least 1 minute."
-                    : "Normal power settings apply.";
-                lblBig.ForeColor = Theme.Fg1;
-                lblDetail.ForeColor = Theme.Fg2;
-            }
-            else
-            {
-                string what = rbScreenOn.Checked ? "PC and screen kept on"
-                    : rbScreenOffNow.Checked ? "PC kept awake, screen turned off"
-                    : "PC kept awake, screen follows normal time-out";
-                if (endTime.HasValue)
-                {
-                    big = Clock(endTime.Value - DateTime.Now) + " left";
-                    detail = string.Format("{0}.\nUntil {1:t}.", what, endTime.Value);
-                }
-                else
-                {
-                    big = "On for " + Clock(DateTime.Now - startTime);
-                    detail = what + ".\nRuns until you press Stop.";
-                }
-                lblBig.ForeColor = Theme.Success;
-                lblDetail.ForeColor = Theme.Fg2;
-            }
-            lblBig.Text = big;
-            lblDetail.Text = detail;
+            DateTime? endLocal = AwakeLogic.LocalEnd(endTime);
+            string big = AwakeLogic.BigText(active, DateTime.UtcNow, startTime, endTime);
+            string detail = active
+                ? AwakeLogic.ActiveDetail(ddScreen.SelectedIndex, endLocal)
+                : AwakeLogic.IdleDetail(ddKeepAwake.SelectedIndex, nudHours.Value, nudMinutes.Value);
 
-            string tip = active
-                ? (endTime.HasValue ? "Stay Awake: active until " + endTime.Value.ToString("t") : "Stay Awake: active (unlimited)")
-                : "Stay Awake: idle";
-            tray.Text = tip.Length > 63 ? tip.Substring(0, 63) : tip;
+            // A very long time ("On for 100:00:00") gets the next smaller size instead of being cut off.
+            Font bigFont = Theme.TextWidth(big, Theme.TitleLarge) <= heroTextW ? Theme.TitleLarge : Theme.Subtitle;
+            if (lblBig.Font != bigFont) lblBig.Font = bigFont;
+            lblBig.Text = big;
+            if (lblDetail.Text != detail)
+            {
+                lblDetail.Text = detail;
+                Relayout();
+            }
+
+            tray.Text = AwakeLogic.TrayTip(active, endLocal);
         }
 
         private void TurnScreenOff()
@@ -857,6 +1281,7 @@ namespace StayAwake
         {
             Show();
             WindowState = FormWindowState.Normal;
+            if (layoutPending) Relayout();
             Activate();
         }
 
@@ -870,12 +1295,21 @@ namespace StayAwake
                 tray.ShowBalloonTip(2500, "Stay Awake", "Still running in the tray. Right-click the icon to exit.", ToolTipIcon.Info);
                 return;
             }
+            // Nothing is cleaned up here: Windows also asks this when it shuts down, and that
+            // shutdown can still be cancelled, after which the app carries on as it was.
+            base.OnFormClosing(e);
+        }
+
+        // The window is really closed: the app exits.
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
             SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
+            tick.Stop();
             Native.SetThreadExecutionState(Native.ExecutionState.Continuous);
             updater.InstallOnExit();
             tray.Visible = false;
             tray.Dispose();
-            base.OnFormClosing(e);
+            base.OnFormClosed(e);
         }
 
         // Icons are embedded resources, generated by make-icon.ps1.
@@ -889,17 +1323,24 @@ namespace StayAwake
     internal static class Program
     {
         [STAThread]
-        private static void Main()
+        private static void Main(string[] args)
         {
             // Sharp text and drawing on high-DPI screens; layout sizes are scaled with Theme.S.
             try { Native.SetProcessDPIAware(); } catch (EntryPointNotFoundException) { }
             using (var g = Graphics.FromHwnd(IntPtr.Zero))
                 Theme.Scale = g.DpiX / 96f;
 
+            // For the screenshots only: "--show-update-notice 1.5.0" shows the update notice. It
+            // only works in a build that never updates itself (version 0.0.0), not in a release.
+            string previewUpdate = UpdateLogic.PreviewVersion(args, Assembly.GetExecutingAssembly().GetName().Version);
+
+            // After "Restart to update": the session the previous version was running.
+            ResumeState resume = AwakeLogic.ParseResume(args, DateTime.UtcNow);
+
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             Theme.Load();
-            Application.Run(new MainForm());
+            Application.Run(new MainForm(previewUpdate, resume));
         }
     }
 }

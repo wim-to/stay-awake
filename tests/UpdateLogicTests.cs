@@ -55,6 +55,17 @@ namespace StayAwake.Tests
             Check(UpdateLogic.UpdatesEnabled(new Version(1, 0, 0, 0)), "a released build updates");
             Check(UpdateLogic.FirstCheckMs == 30 * 1000 && UpdateLogic.CheckEveryMs == 6 * 60 * 60 * 1000, "checks 30 seconds after start and every 6 hours");
 
+            // The update notice for the screenshots
+            var testBuild = new Version(0, 0, 0, 0);
+            Check(UpdateLogic.PreviewVersion(new[] { "--show-update-notice", "1.5.0" }, testBuild) == "1.5.0", "a test build shows the update notice for the screenshots");
+            Check(UpdateLogic.PreviewVersion(new[] { "--show-update-notice", "v1.5.0" }, testBuild) == "1.5.0", "the notice shows the version without the v");
+            Check(UpdateLogic.PreviewVersion(new[] { "--show-update-notice", "1.5.0" }, new Version(1, 4, 0, 0)) == null, "a released build ignores --show-update-notice");
+            Check(UpdateLogic.PreviewVersion(new[] { "--show-update-notice", "anything at all" }, testBuild) == null
+                && UpdateLogic.PreviewVersion(new[] { "--show-update-notice" }, testBuild) == null
+                && UpdateLogic.PreviewVersion(new string[0], testBuild) == null
+                && UpdateLogic.PreviewVersion(null, testBuild) == null,
+                "--show-update-notice only shows a real version number");
+
             // Release answer from GitHub
             byte[] exe = Encoding.UTF8.GetBytes("pretend program");
             string hex = Sha256Hex(exe);
@@ -66,6 +77,9 @@ namespace StayAwake.Tests
             Check(UpdateLogic.ReadRelease(Release("v1.3.0", "Stay-Awake.exe", "https://example.com/Stay-Awake.exe", "sha256:" + hex)) == null, "refuses a download from anywhere but this repository's releases");
             Check(UpdateLogic.ReadRelease(Release("latest", "Stay-Awake.exe", url, "sha256:" + hex)) == null, "refuses a release without a version tag");
             Check(UpdateLogic.ReadRelease(null) == null, "no answer, no update");
+            Check(UpdateLogic.ReadRelease(Release("v1.3.0", "Stay-Awake.exe", url.Replace("https://github.com/", "HTTPS://GITHUB.COM/"), "sha256:" + hex)) == null, "the download address is compared letter for letter");
+            Check(UpdateLogic.ReadRelease(Release("v1.3.0", "Stay-Awake.exe", url, "SHA256:" + hex)) == null, "the checksum must be written as sha256:");
+            Check(UpdateLogic.ParseTag("V1.2.3") == null, "a tag with a capital V is not a version");
 
             // Checksum
             Check(UpdateLogic.HashMatches(exe, hex), "a download with the right checksum is accepted");
