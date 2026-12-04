@@ -51,11 +51,20 @@ function Close-App($p) {
     Start-Sleep -Milliseconds 500
 }
 
+# When something is not found: list what a screen reader can see in the window, for the log.
+function Write-Tree($root) {
+    foreach ($el in $root.FindAll($Scope::Subtree, [System.Windows.Automation.Condition]::TrueCondition)) {
+        $c = $el.Current
+        $patterns = ($el.GetSupportedPatterns() | ForEach-Object { $_.ProgrammaticName }) -join ','
+        Write-Host ("  [{0}] name='{1}' class='{2}' id='{3}' patterns={4}" -f $c.ControlType.ProgrammaticName, $c.Name, $c.ClassName, $c.AutomationId, $patterns)
+    }
+}
+
 # A control in the window, by the name a screen reader says for it.
 function Find-ByName($root, [string]$name, [string]$what) {
     $cond = New-Object System.Windows.Automation.PropertyCondition ($AE::NameProperty), $name
     $el = $root.FindFirst($Scope::Descendants, $cond)
-    if ($el -eq $null) { throw "'$name' not found ($what)" }
+    if ($el -eq $null) { Write-Tree $root; throw "'$name' not found ($what)" }
     return $el
 }
 
