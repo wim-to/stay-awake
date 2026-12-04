@@ -1,11 +1,11 @@
 # Starts the app in light and in dark mode, uses it the way a person would (mouse clicks and
-# keys), checks what it shows to screen readers, and saves a picture of the window at each step.
+# keys), checks what it tells screen readers, and saves a picture of the window at each step.
 # Used by CI so a change to the look can be seen without a Windows PC.
 param([string]$Exe, [string]$OutDir)
 
-Add-Type -AssemblyName System.Drawing, System.Windows.Forms, UIAutomationClient, UIAutomationTypes
-Add-Type @"
-using System; using System.Runtime.InteropServices;
+Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+Add-Type -ReferencedAssemblies Accessibility -TypeDefinition @"
+using System; using System.Collections.Generic; using System.Runtime.InteropServices; using Accessibility;
 public static class Win {
   [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
@@ -14,11 +14,79 @@ public static class Win {
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, IntPtr e);
   public static void Click(int x, int y) { SetCursorPos(x, y); mouse_event(2, 0, 0, 0, IntPtr.Zero); mouse_event(4, 0, 0, 0, IntPtr.Zero); }
 }
-"@
 
-$AE = [System.Windows.Automation.AutomationElement]
-$Scope = [System.Windows.Automation.TreeScope]
-$ControlType = [System.Windows.Automation.ControlType]
+// What the app tells screen readers (Microsoft Active Accessibility): name, role, value and state.
+public static class Acc {
+  public const int RoleComboBox = 46, RoleCheckButton = 44, StateFocused = 4, StateChecked = 16;
+  delegate bool EnumProc(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumChildWindows(IntPtr parent, EnumProc cb, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc cb, IntPtr l);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("oleacc.dll")] static extern int AccessibleObjectFromWindow(IntPtr h, uint id, ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out object acc);
+  [DllImport("oleacc.dll")] static extern int AccessibleChildren(IAccessible container, int start, int count, [Out] object[] children, out int obtained);
+
+  static IAccessible Get(IntPtr h) {
+    Guid iid = new Guid("618736E0-3C3D-11CF-810C-00AA00389B71"); object o;
+    try { return AccessibleObjectFromWindow(h, 0xFFFFFFFC, ref iid, out o) == 0 ? o as IAccessible : null; } catch (Exception) { return null; }
+  }
+  public static string Name(IntPtr h) { try { IAccessible a = Get(h); return a == null ? null : a.get_accName(0); } catch (Exception) { return null; } }
+  public static string Value(IntPtr h) { try { IAccessible a = Get(h); return a == null ? null : a.get_accValue(0); } catch (Exception) { return null; } }
+  public static int Role(IntPtr h) { try { IAccessible a = Get(h); object r = a == null ? null : a.get_accRole(0); return r is int ? (int)r : -1; } catch (Exception) { return -1; } }
+  public static int State(IntPtr h) { try { IAccessible a = Get(h); object s = a == null ? null : a.get_accState(0); return s is int ? (int)s : 0; } catch (Exception) { return 0; } }
+
+  // The visible control inside a window that has this name for screen readers.
+  public static IntPtr Find(IntPtr window, string name) {
+    IntPtr found = IntPtr.Zero;
+    EnumChildWindows(window, delegate(IntPtr h, IntPtr l) {
+      if (IsWindowVisible(h) && Name(h) == name) { found = h; return false; }
+      return true;
+    }, IntPtr.Zero);
+    return found;
+  }
+
+  // All controls of a window as lines of text, for the log.
+  public static string[] Describe(IntPtr window) {
+    List<string> lines = new List<string>();
+    EnumChildWindows(window, delegate(IntPtr h, IntPtr l) {
+      lines.Add(string.Format("  name='{0}' role={1} value='{2}' state={3} visible={4}", Name(h), Role(h), Value(h), State(h), IsWindowVisible(h)));
+      return true;
+    }, IntPtr.Zero);
+    return lines.ToArray();
+  }
+
+  // An item of an open list or menu of this program, by its text: left, top, width, height on
+  // the screen. The list is a window of its own, next to the app's window.
+  public static int[] MenuItem(int processId, string name) {
+    int[] rect = null;
+    EnumWindows(delegate(IntPtr h, IntPtr l) {
+      uint pid; GetWindowThreadProcessId(h, out pid);
+      if (pid != (uint)processId || !IsWindowVisible(h)) return true;
+      try {
+        IAccessible a = Get(h); if (a == null) return true;
+        int n = a.accChildCount; if (n <= 0) return true;
+        object[] kids = new object[n]; int got;
+        AccessibleChildren(a, 0, n, kids, out got);
+        for (int i = 0; i < got; i++) {
+          IAccessible child = kids[i] as IAccessible;
+          int x, y, w, hh;
+          if (child != null) {
+            if (child.get_accName(0) != name) continue;
+            child.accLocation(out x, out y, out w, out hh, 0);
+          } else {
+            if (a.get_accName(kids[i]) != name) continue;
+            a.accLocation(out x, out y, out w, out hh, kids[i]);
+          }
+          rect = new int[] { x, y, w, hh };
+          return false;
+        }
+      } catch (Exception) { }
+      return true;
+    }, IntPtr.Zero);
+    return rect;
+  }
+}
+"@
 
 $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
 if (-not (Test-Path $key)) { New-Item -Path $key -Force | Out-Null }
@@ -51,63 +119,58 @@ function Close-App($p) {
     Start-Sleep -Milliseconds 500
 }
 
-# When something is not found: list what a screen reader can see in the window, for the log.
-function Write-Tree($root) {
-    foreach ($el in $root.FindAll($Scope::Subtree, [System.Windows.Automation.Condition]::TrueCondition)) {
-        $c = $el.Current
-        $patterns = ($el.GetSupportedPatterns() | ForEach-Object { $_.ProgrammaticName }) -join ','
-        Write-Host ("  [{0}] name='{1}' class='{2}' id='{3}' patterns={4}" -f $c.ControlType.ProgrammaticName, $c.Name, $c.ClassName, $c.AutomationId, $patterns)
-    }
-}
-
-# A control in the window, by the name a screen reader says for it.
-function Find-ByName($root, [string]$name, [string]$what) {
-    $cond = New-Object System.Windows.Automation.PropertyCondition ($AE::NameProperty), $name
-    $el = $root.FindFirst($Scope::Descendants, $cond)
-    if ($el -eq $null) { Write-Tree $root; throw "'$name' not found ($what)" }
-    return $el
-}
-
-# An item of an open dropdown list. The list is a window of its own, next to the app's window.
-function Find-MenuItem([int]$processId, [string]$name, [string]$what) {
-    $byProcess = New-Object System.Windows.Automation.PropertyCondition ($AE::ProcessIdProperty), $processId
-    $byName = New-Object System.Windows.Automation.PropertyCondition ($AE::NameProperty), $name
-    for ($i = 0; $i -lt 20; $i++) {
-        foreach ($window in $AE::RootElement.FindAll($Scope::Children, $byProcess)) {
-            $el = $window.FindFirst($Scope::Descendants, $byName)
-            if ($el -ne $null) { return $el }
-        }
+# A control in the window, by the name a screen reader says for it. When it is not there, the
+# log lists what a screen reader can find in the window.
+function Find-Control([IntPtr]$h, [string]$name, [string]$what) {
+    for ($i = 0; $i -lt 8; $i++) {
+        $c = [Acc]::Find($h, $name)
+        if ($c -ne [IntPtr]::Zero) { return $c }
         Start-Sleep -Milliseconds 250
     }
-    throw "The choice '$name' was not found in the open list ($what)"
+    [Acc]::Describe($h) | ForEach-Object { Write-Host $_ }
+    throw "'$name' not found ($what)"
 }
 
-# A real mouse click, as a person would do it. The pointer then moves away, so the picture
-# shows the control at rest.
-function Click-Element($h, $el) {
+# A real mouse click on a point of the screen, as a person would do it. The pointer then moves
+# away, so the picture shows the control at rest.
+function Click-At([IntPtr]$h, [int]$x, [int]$y) {
     [Win]::SetForegroundWindow($h) | Out-Null
-    $b = $el.Current.BoundingRectangle
-    [Win]::Click([int]($b.X + $b.Width / 2), [int]($b.Y + $b.Height / 2))
+    [Win]::Click($x, $y)
     [Win]::SetCursorPos(0, 0) | Out-Null
     Start-Sleep -Milliseconds 500
 }
 
-function Get-Value($el) {
-    $pattern = $null
-    if ($el.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$pattern)) { return $pattern.Current.Value }
-    return $null
+function Click-Control([IntPtr]$h, [IntPtr]$control) {
+    $r = New-Object Win+RECT
+    [Win]::GetWindowRect($control, [ref]$r) | Out-Null
+    Click-At $h ([int](($r.L + $r.R) / 2)) ([int](($r.T + $r.B) / 2))
 }
 
-function Get-Toggle($el) {
-    $pattern = $null
-    if ($el.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$pattern)) { return $pattern.Current.ToggleState.ToString() }
-    return $null
+# Clicks a choice in the list that a dropdown has opened, after taking a picture of the list.
+function Click-Choice([IntPtr]$h, [int]$processId, [string]$name, [string]$what, [string]$picture) {
+    $rect = $null
+    for ($i = 0; $i -lt 20 -and $rect -eq $null; $i++) {
+        $rect = [Acc]::MenuItem($processId, $name)
+        if ($rect -eq $null) { Start-Sleep -Milliseconds 250 }
+    }
+    if ($rect -eq $null) { throw "The choice '$name' was not found in the open list ($what)" }
+    if ($picture) { Shot $h $picture }
+    Click-At $h ([int]($rect[0] + $rect[2] / 2)) ([int]($rect[1] + $rect[3] / 2))
+}
+
+function Send-Keys([IntPtr]$h, [string]$keys) {
+    [Win]::SetForegroundWindow($h) | Out-Null
+    [System.Windows.Forms.SendKeys]::SendWait($keys)
+    Start-Sleep -Milliseconds 400
 }
 
 function Expect([bool]$ok, [string]$what) {
     if (-not $ok) { throw "Check failed: $what" }
-    Write-Output "ok   $what"
+    Write-Host "ok   $what"
 }
+
+function Is-Checked([IntPtr]$control) { return ([Acc]::State($control) -band [Acc]::StateChecked) -ne 0 }
+function Has-Focus([IntPtr]$control) { return ([Acc]::State($control) -band [Acc]::StateFocused) -ne 0 }
 
 foreach ($mode in 'light', 'dark') {
     Set-ItemProperty -Path $key -Name AppsUseLightTheme -Value ([int]($mode -eq 'light')) -Type DWord
@@ -117,41 +180,37 @@ foreach ($mode in 'light', 'dark') {
     $h = $p.MainWindowHandle
     Shot $h "window-$mode-idle.png"
 
-    $root = $AE::FromHandle($h)
-    Click-Element $h (Find-ByName $root 'Start' $mode)
+    Click-Control $h (Find-Control $h 'Start' $mode)
     Start-Sleep -Seconds 2
-    Find-ByName $root 'Stop' $mode | Out-Null
+    $stop = Find-Control $h 'Stop' $mode
     Shot $h "window-$mode-active.png"
-    Click-Element $h (Find-ByName $root 'Stop' $mode)
-    Find-ByName $root 'Start' $mode | Out-Null
+    Click-Control $h $stop
+    Find-Control $h 'Start' $mode | Out-Null
 
     # 2. The "Keep awake" dropdown: a combo box that says its choice, and opens a list.
-    $keep = Find-ByName $root 'Keep awake' $mode
-    Expect ($keep.Current.ControlType -eq $ControlType::ComboBox) "$mode`: Keep awake is a combo box for screen readers"
-    Expect ((Get-Value $keep) -eq 'Until stopped') "$mode`: Keep awake says 'Until stopped'"
-    Click-Element $h $keep
-    $item = Find-MenuItem $p.Id 'For a set time' $mode
-    Shot $h "window-$mode-keep-awake-list.png"
-    Click-Element $h $item
-    Expect ((Get-Value $keep) -eq 'For a set time') "$mode`: choosing 'For a set time' from the list works"
+    $keep = Find-Control $h 'Keep awake' $mode
+    Expect ([Acc]::Role($keep) -eq [Acc]::RoleComboBox) "$mode`: Keep awake is a combo box for screen readers"
+    Expect ([Acc]::Value($keep) -eq 'Until stopped') "$mode`: Keep awake says 'Until stopped'"
+    Click-Control $h $keep
+    Click-Choice $h $p.Id 'For a set time' $mode "window-$mode-keep-awake-list.png"
+    Expect ([Acc]::Value($keep) -eq 'For a set time') "$mode`: choosing 'For a set time' from the list works"
     # The Duration row is there now.
-    Find-ByName $root 'Hours' $mode | Out-Null
-    Find-ByName $root 'Minutes' $mode | Out-Null
+    Find-Control $h 'Hours' $mode | Out-Null
+    Find-Control $h 'Minutes' $mode | Out-Null
 
     # 3. The "Screen" dropdown, with its longest choice.
-    $screen = Find-ByName $root 'Screen' $mode
-    Expect ((Get-Value $screen) -eq 'Keep screen on') "$mode`: Screen says 'Keep screen on'"
-    Click-Element $h $screen
-    $item = Find-MenuItem $p.Id 'Turn off after normal time-out' $mode
-    Shot $h "window-$mode-screen-list.png"
-    Click-Element $h $item
-    Expect ((Get-Value $screen) -eq 'Turn off after normal time-out') "$mode`: choosing a screen option from the list works"
+    $screen = Find-Control $h 'Screen' $mode
+    Expect ([Acc]::Role($screen) -eq [Acc]::RoleComboBox) "$mode`: Screen is a combo box for screen readers"
+    Expect ([Acc]::Value($screen) -eq 'Keep screen on') "$mode`: Screen says 'Keep screen on'"
+    Click-Control $h $screen
+    Click-Choice $h $p.Id 'Turn off after normal time-out' $mode "window-$mode-screen-list.png"
+    Expect ([Acc]::Value($screen) -eq 'Turn off after normal time-out') "$mode`: choosing a screen option from the list works"
     Shot $h "window-$mode-set-time.png"
 
     # 4. Start with a set time: the countdown.
-    Click-Element $h (Find-ByName $root 'Start' $mode)
+    Click-Control $h (Find-Control $h 'Start' $mode)
     Start-Sleep -Seconds 2
-    Find-ByName $root 'Stop' $mode | Out-Null
+    Find-Control $h 'Stop' $mode | Out-Null
     Shot $h "window-$mode-set-time-active.png"
     Close-App $p
 
@@ -159,26 +218,25 @@ foreach ($mode in 'light', 'dark') {
     #    Tab goes from Start to Restart to "Keep awake", Down and Up change the choice.
     $p = Open-App "$mode, update notice" '--show-update-notice', '1.5.0'
     $h = $p.MainWindowHandle
-    $root = $AE::FromHandle($h)
-    Find-ByName $root 'Restart to update' $mode | Out-Null
-    [Win]::SetForegroundWindow($h) | Out-Null
-    Start-Sleep -Milliseconds 300
-    [System.Windows.Forms.SendKeys]::SendWait('{TAB}{TAB}')
-    Start-Sleep -Milliseconds 300
-    $keep = Find-ByName $root 'Keep awake' $mode
-    Expect ($keep.Current.HasKeyboardFocus) "$mode`: Tab reaches the Keep awake dropdown"
-    [System.Windows.Forms.SendKeys]::SendWait('{DOWN}')
-    Start-Sleep -Milliseconds 300
-    Expect ((Get-Value $keep) -eq 'For a set time') "$mode`: the Down key chooses 'For a set time'"
-    [System.Windows.Forms.SendKeys]::SendWait('{UP}')
-    Start-Sleep -Milliseconds 300
-    Expect ((Get-Value $keep) -eq 'Until stopped') "$mode`: the Up key chooses 'Until stopped'"
-    [System.Windows.Forms.SendKeys]::SendWait('{DOWN}')
-    Start-Sleep -Milliseconds 300
+    Find-Control $h 'Restart to update' $mode | Out-Null
+    $keep = Find-Control $h 'Keep awake' $mode
+    Send-Keys $h '{TAB}{TAB}'
+    Expect (Has-Focus $keep) "$mode`: Tab reaches the Keep awake dropdown"
+    Send-Keys $h '{DOWN}'
+    Expect ([Acc]::Value($keep) -eq 'For a set time') "$mode`: the Down key chooses 'For a set time'"
+    Send-Keys $h '{UP}'
+    Expect ([Acc]::Value($keep) -eq 'Until stopped') "$mode`: the Up key chooses 'Until stopped'"
+    Send-Keys $h '{DOWN}'
     Shot $h "window-$mode-keyboard-focus.png"
-    Click-Element $h (Find-ByName $root 'Start' $mode)
+    # Space opens the list, Up and Enter choose from it.
+    Send-Keys $h ' '
+    Expect ([Acc]::MenuItem($p.Id, 'Until stopped') -ne $null) "$mode`: Space opens the list"
+    Send-Keys $h '{UP}{ENTER}'
+    Expect ([Acc]::Value($keep) -eq 'Until stopped') "$mode`: Up and Enter choose from the open list"
+    Send-Keys $h '{DOWN}'
+    Click-Control $h (Find-Control $h 'Start' $mode)
     Start-Sleep -Seconds 2
-    Find-ByName $root 'Stop' $mode | Out-Null
+    Find-Control $h 'Stop' $mode | Out-Null
     Shot $h "window-$mode-update-notice.png"
     Close-App $p
 }
@@ -188,29 +246,23 @@ foreach ($mode in 'light', 'dark') {
 Set-ItemProperty -Path $key -Name AppsUseLightTheme -Value 1 -Type DWord
 $p = Open-App 'switch'
 $h = $p.MainWindowHandle
-$root = $AE::FromHandle($h)
-$switch = Find-ByName $root 'Start automatically when opened' 'switch'
-Expect ($switch.Current.ControlType -eq $ControlType::CheckBox) "the switch is a check button for screen readers"
-Expect ((Get-Toggle $switch) -eq 'Off') "the switch is off at first"
-Click-Element $h $switch
-Expect ((Get-Toggle $switch) -eq 'On') "a click turns the switch on"
+$switch = Find-Control $h 'Start automatically when opened' 'switch'
+Expect ([Acc]::Role($switch) -eq [Acc]::RoleCheckButton) "the switch is a check button for screen readers"
+Expect (-not (Is-Checked $switch)) "the switch is off at first"
+Click-Control $h $switch
+Expect (Is-Checked $switch) "a click turns the switch on"
 Expect ((Get-ItemProperty -Path $settings -Name StartOnOpen).StartOnOpen -eq 1) "the switch saves Start automatically when opened"
 Shot $h "window-light-switch-on.png"
-# Space turns it off and on again.
-[Win]::SetForegroundWindow($h) | Out-Null
-[System.Windows.Forms.SendKeys]::SendWait(' ')
-Start-Sleep -Milliseconds 300
-Expect ((Get-Toggle $switch) -eq 'Off') "Space turns the switch off"
-[System.Windows.Forms.SendKeys]::SendWait(' ')
-Start-Sleep -Milliseconds 300
-Expect ((Get-Toggle $switch) -eq 'On') "Space turns the switch on again"
+Send-Keys $h ' '
+Expect (-not (Is-Checked $switch)) "Space turns the switch off"
+Expect ((Get-ItemProperty -Path $settings -Name StartOnOpen).StartOnOpen -eq 0) "the switch saves that it is off again"
+Send-Keys $h ' '
+Expect (Is-Checked $switch) "Space turns the switch on again"
 Close-App $p
 
 $p = Open-App 'start on open'
 Start-Sleep -Seconds 2
-$root = $AE::FromHandle($p.MainWindowHandle)
-$cond = New-Object System.Windows.Automation.PropertyCondition ($AE::NameProperty), 'Stop'
-if ($root.FindFirst($Scope::Descendants, $cond) -eq $null) { throw "Start automatically when opened did not start keeping awake" }
+Find-Control $p.MainWindowHandle 'Stop' 'Start automatically when opened did not start keeping awake' | Out-Null
 Shot $p.MainWindowHandle "window-light-start-on-open.png"
 Close-App $p
 Set-ItemProperty -Path $settings -Name StartOnOpen -Value 0 -Type DWord
