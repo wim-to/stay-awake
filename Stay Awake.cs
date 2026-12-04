@@ -283,6 +283,96 @@ namespace StayAwake
         }
     }
 
+    // A Fluent check box: a 20 px square with 4 px corners, filled with the accent and a tick when on.
+    internal class FluentCheck : CheckBox
+    {
+        private bool hover;
+
+        public FluentCheck()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        }
+
+        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnEnabledChanged(EventArgs e) { Invalidate(); base.OnEnabledChanged(e); }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            g.Clear(Parent != null ? Parent.BackColor : Theme.Card);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+
+            float d = Theme.S(20);
+            float x = 1, y = (Height - d) / 2f;
+            var box = new RectangleF(x, y, d - 1, d - 1);
+
+            using (var path = Theme.Rounded(box, Theme.S(4)))
+            {
+                if (Checked)
+                {
+                    using (var b = new SolidBrush(Enabled ? Theme.Accent : Theme.FgDisabled)) g.FillPath(b, path);
+                    using (var p = new Pen(Enabled ? Theme.OnAccent : Theme.Card, Theme.S(2)))
+                    {
+                        p.StartCap = p.EndCap = LineCap.Round;
+                        p.LineJoin = LineJoin.Round;
+                        g.DrawLines(p, new[]
+                        {
+                            new PointF(x + d * 0.27f, y + d * 0.52f),
+                            new PointF(x + d * 0.43f, y + d * 0.68f),
+                            new PointF(x + d * 0.73f, y + d * 0.34f)
+                        });
+                    }
+                }
+                else
+                {
+                    using (var b = new SolidBrush(hover && Enabled ? Theme.ControlHover : Theme.Control)) g.FillPath(b, path);
+                    using (var p = new Pen(Enabled ? Theme.Fg2 : Theme.FgDisabled)) g.DrawPath(p, path);
+                }
+            }
+
+            if (Focused && ShowFocusCues)
+                using (var path = Theme.Rounded(new RectangleF(x - 2, y - 2, d + 3, d + 3), Theme.S(6)))
+                using (var p = new Pen(Theme.Fg1, 2f))
+                    g.DrawPath(p, path);
+
+            var textRect = new Rectangle((int)(d + Theme.S(10)), 0, Width - (int)(d + Theme.S(10)), Height);
+            TextRenderer.DrawText(g, Text, Font, textRect, Enabled ? Theme.Fg1 : Theme.FgDisabled,
+                TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+        }
+    }
+
+    // Settings that last between runs, in HKEY_CURRENT_USER\Software\Stay Awake.
+    internal static class Settings
+    {
+        private const string Key = @"Software\Stay Awake";
+
+        public static bool StartOnOpen
+        {
+            get
+            {
+                try
+                {
+                    using (var k = Registry.CurrentUser.OpenSubKey(Key))
+                    {
+                        object v = k == null ? null : k.GetValue("StartOnOpen");
+                        return v is int && (int)v != 0;
+                    }
+                }
+                catch (Exception) { return false; }
+            }
+            set
+            {
+                try
+                {
+                    using (var k = Registry.CurrentUser.CreateSubKey(Key))
+                        k.SetValue("StartOnOpen", value ? 1 : 0, RegistryValueKind.DWord);
+                }
+                catch (Exception) { }
+            }
+        }
+    }
+
     // A Fluent number box: rounded field, stronger bottom stroke, accent underline while focused.
     // Up and Down (and the mouse wheel) change the value.
     internal class NumberBox : Control
@@ -436,6 +526,7 @@ namespace StayAwake
         private readonly FluentRadio rbScreenTimeout;
         private readonly FluentRadio rbScreenOffNow;
         private readonly FluentRadio rbScreenOn;
+        private readonly FluentCheck cbStartOnOpen;
         private readonly FluentButton btnStartStop;
         private readonly Timer tick;
         private readonly NotifyIcon tray;
@@ -478,7 +569,7 @@ namespace StayAwake
             heroCard.Controls.AddRange(new Control[] { lblBig, btnStartStop, lblDetail });
 
             // Options card: how long, and what the screen does.
-            optionsCard = new Card { Location = new Point(pad, pad + S(172) + S(12)), Size = new Size(cardW, S(258)) };
+            optionsCard = new Card { Location = new Point(pad, pad + S(172) + S(12)), Size = new Size(cardW, S(296)) };
             int rowW = cardW - 2 * inner;
             lblKeepAwake = new Label { Text = "Keep awake", Font = Theme.BodyStrong, Location = new Point(inner, S(14)), Size = new Size(rowW, S(22)) };
             rbUnlimited = new FluentRadio { Text = "Unlimited (until stopped)", Location = new Point(inner, S(40)), Size = new Size(rowW, S(32)), Checked = true };
@@ -493,12 +584,16 @@ namespace StayAwake
             // The screen options are their own radio group, so they sit in a borderless panel.
             var screenGroup = new Panel { Location = new Point(inner, S(120)), Size = new Size(rowW, S(126)) };
             lblScreen = new Label { Text = "Screen", Font = Theme.BodyStrong, Location = new Point(0, 0), Size = new Size(rowW, S(22)) };
-            rbScreenTimeout = new FluentRadio { Text = "Turn off after normal time-out", Location = new Point(0, S(26)), Size = new Size(rowW, S(32)), Checked = true };
+            rbScreenTimeout = new FluentRadio { Text = "Turn off after normal time-out", Location = new Point(0, S(26)), Size = new Size(rowW, S(32)) };
             rbScreenOffNow = new FluentRadio { Text = "Turn off now", Location = new Point(0, S(60)), Size = new Size(rowW, S(32)) };
-            rbScreenOn = new FluentRadio { Text = "Keep screen on", Location = new Point(0, S(94)), Size = new Size(rowW, S(32)) };
+            rbScreenOn = new FluentRadio { Text = "Keep screen on", Location = new Point(0, S(94)), Size = new Size(rowW, S(32)), Checked = true };
             screenGroup.Controls.AddRange(new Control[] { lblScreen, rbScreenTimeout, rbScreenOffNow, rbScreenOn });
 
-            optionsCard.Controls.AddRange(new Control[] { lblKeepAwake, rbUnlimited, rbDuration, nudHours, lblH, nudMinutes, lblM, screenGroup });
+            // Remembered between runs: start keeping awake as soon as the app opens.
+            cbStartOnOpen = new FluentCheck { Text = "Start automatically when opened", Location = new Point(inner, S(252)), Size = new Size(rowW, S(32)), Checked = Settings.StartOnOpen };
+            cbStartOnOpen.CheckedChanged += delegate { Settings.StartOnOpen = cbStartOnOpen.Checked; };
+
+            optionsCard.Controls.AddRange(new Control[] { lblKeepAwake, rbUnlimited, rbDuration, nudHours, lblH, nudMinutes, lblM, screenGroup, cbStartOnOpen });
             rbDuration.CheckedChanged += delegate { UpdateUi(); };
             nudHours.ValueChanged += delegate { UpdateUi(); };
             nudMinutes.ValueChanged += delegate { UpdateUi(); };
@@ -544,6 +639,8 @@ namespace StayAwake
 
             updater = new Updater(this, OnUpdateReady);
             updater.Start();
+
+            if (cbStartOnOpen.Checked) StartAwake();
         }
 
         // A new version is downloaded: offer "Restart"; otherwise it installs when the app exits.
