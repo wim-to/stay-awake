@@ -3,6 +3,9 @@
 # Used by CI so a change to the look can be seen without a Windows PC.
 param([string]$Exe, [string]$OutDir)
 
+# Any error stops the script and fails the build.
+$ErrorActionPreference = 'Stop'
+
 Add-Type -AssemblyName System.Drawing, System.Windows.Forms
 Add-Type -ReferencedAssemblies Accessibility -TypeDefinition @"
 using System; using System.Collections.Generic; using System.Runtime.InteropServices; using Accessibility;
@@ -230,7 +233,7 @@ foreach ($mode in 'light', 'dark') {
     Shot $h "window-$mode-keyboard-focus.png"
     # Space opens the list, Up and Enter choose from it.
     Send-Keys $h ' '
-    Expect ([Acc]::MenuItem($p.Id, 'Until stopped') -ne $null) "$mode`: Space opens the list"
+    Expect ($null -ne [Acc]::MenuItem($p.Id, 'Until stopped')) "$mode`: Space opens the list"
     Send-Keys $h '{UP}{ENTER}'
     Expect ([Acc]::Value($keep) -eq 'Until stopped') "$mode`: Up and Enter choose from the open list"
     Send-Keys $h '{DOWN}'

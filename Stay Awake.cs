@@ -406,7 +406,10 @@ namespace StayAwake
                     item.Padding = new Padding(basePadding.Left, basePadding.Top, basePadding.Right + extra, basePadding.Bottom);
             open = true;
             Invalidate();
-            menu.Show(this, new Point(0, Height + Theme.S(2)));
+            // A list that is wider than the field lines up with the field's right edge, so it
+            // stays inside the window.
+            int left = Math.Min(0, Width - menu.GetPreferredSize(Size.Empty).Width);
+            menu.Show(this, new Point(left, Height + Theme.S(2)));
             menu.Items[selected].Select();
         }
 
