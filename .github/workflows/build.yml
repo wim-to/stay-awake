@@ -31,7 +31,9 @@ jobs:
         shell: pwsh
         run: powershell -ExecutionPolicy Bypass -File scripts\screenshots.ps1 -Exe "$PWD\Stay Awake.exe" -OutDir "$PWD\out"
 
+      # Also after a failed step, so the pictures taken so far can be looked at.
       - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
         with:
           name: stay-awake
           path: |
@@ -40,6 +42,7 @@ jobs:
 
       # The same files as base64 in the log, for tools that can read logs but not artifacts.
       - name: Output as base64
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: |
           Compress-Archive -Path out\* -DestinationPath out.zip
