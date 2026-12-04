@@ -39,6 +39,18 @@ namespace StayAwake
         [DllImport("dwmapi.dll")]
         public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
 
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        public static extern uint RegisterWindowMessage(string name);
+
+        [DllImport("user32.dll")]
+        public static extern bool PostMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        public static extern bool AllowSetForegroundWindow(int processId);
+
+        public static readonly IntPtr HWND_BROADCAST = (IntPtr)0xFFFF;
+        public const int ASFW_ANY = -1;
+
         public const uint WM_SYSCOMMAND = 0x0112;
         public const int SC_MONITORPOWER = 0xF170;
         public const int MONITOR_OFF = 2;
@@ -1098,7 +1110,7 @@ namespace StayAwake
         private void RestartToUpdate()
         {
             if (!updateSaved) { updater.OpenReleasePage(); return; }
-            string arguments = active ? AwakeLogic.ResumeArguments(endTime, ddScreen.SelectedIndex) : "";
+            string arguments = AwakeLogic.RestartArguments(active, endTime, ddScreen.SelectedIndex);
             if (!updater.InstallAndRestart(arguments)) return;
             reallyExit = true;
             Close();
@@ -1285,6 +1297,17 @@ namespace StayAwake
             Activate();
         }
 
+        // Stay Awake was started a second time: that copy asks this one to show its window.
+        protected override void WndProc(ref Message m)
+        {
+            if (SingleInstance.ShowMessage != 0 && m.Msg == SingleInstance.ShowMessage)
+            {
+                ShowFromTray();
+                return;
+            }
+            base.WndProc(ref m);
+        }
+
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
             // Closing the window while active keeps running in the tray.
@@ -1320,10 +1343,94 @@ namespace StayAwake
         }
     }
 
+    // Only one Stay Awake runs at a time for each person signed in to Windows. The running copy
+    // holds a named mutex; a second copy asks the running one to show its window and exits.
+    internal sealed class SingleInstance : IDisposable
+    {
+        private const string MutexName = @"Local\StayAwake-3c1f6a52-8f0b-4d67-9a54-2f1c7e0b6d19";
+
+        // A message of this app's own that every copy knows by the same number. 0 when Windows
+        // could not register it.
+        public static readonly int ShowMessage = RegisterShowMessage();
+
+        private System.Threading.Mutex mutex;
+        private bool owned;
+
+        private static int RegisterShowMessage()
+        {
+            try { return (int)Native.RegisterWindowMessage("StayAwake.Show-3c1f6a52-8f0b-4d67-9a54-2f1c7e0b6d19"); }
+            catch (Exception) { return 0; }
+        }
+
+        // True when this copy is the one that runs. waitMs: how long to wait for a copy that is
+        // still closing (after "Restart to update").
+        public bool Acquire(int waitMs)
+        {
+            try
+            {
+                mutex = new System.Threading.Mutex(false, MutexName);
+            }
+            catch (Exception)
+            {
+                // Windows refused the mutex itself: run without the check instead of not at all.
+                return true;
+            }
+            try
+            {
+                owned = mutex.WaitOne(waitMs, false);
+            }
+            catch (System.Threading.AbandonedMutexException)
+            {
+                // The copy that held it was ended without cleaning up: it is this copy's now.
+                owned = true;
+            }
+            return owned;
+        }
+
+        // Asks the running copy to show its window, and lets it come to the front.
+        public static void ShowRunning()
+        {
+            if (ShowMessage == 0) return;
+            try
+            {
+                Native.AllowSetForegroundWindow(Native.ASFW_ANY);
+                Native.PostMessage(Native.HWND_BROADCAST, (uint)ShowMessage, IntPtr.Zero, IntPtr.Zero);
+            }
+            catch (Exception) { }
+        }
+
+        public void Dispose()
+        {
+            if (mutex == null) return;
+            if (owned)
+            {
+                try { mutex.ReleaseMutex(); } catch (Exception) { }
+                owned = false;
+            }
+            mutex.Close();
+            mutex = null;
+        }
+    }
+
     internal static class Program
     {
         [STAThread]
         private static void Main(string[] args)
+        {
+            // Before anything else, and before the leftovers of an update are cleaned up
+            // (Updater.Start): a second copy must not touch the files of the running one.
+            using (var instance = new SingleInstance())
+            {
+                if (!instance.Acquire(AwakeLogic.InstanceWaitMs(args)))
+                {
+                    SingleInstance.ShowRunning();
+                    return;
+                }
+                Run(args);
+            }
+        }
+
+        private static void Run(string[] args)
         {
             // Sharp text and drawing on high-DPI screens; layout sizes are scaled with Theme.S.
             try { Native.SetProcessDPIAware(); } catch (EntryPointNotFoundException) { }

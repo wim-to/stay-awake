@@ -119,6 +119,27 @@ namespace StayAwake
             return state;
         }
 
+        // "Restart to update" always starts the new version with "--restarted", followed by the
+        // session to carry on with when one is running. The switch tells the new copy that the
+        // copy that started it is on its way out.
+        public const string RestartedSwitch = "--restarted";
+        public const int RestartWaitMs = 10 * 1000;
+
+        public static string RestartArguments(bool active, DateTime? endUtc, int screen)
+        {
+            return active ? RestartedSwitch + " " + ResumeArguments(endUtc, screen) : RestartedSwitch;
+        }
+
+        // Only one Stay Awake runs at a time. How long a copy that has just started waits for
+        // the running one to go away: not at all when a person starts it (it shows the running
+        // one's window instead), and up to 10 seconds after "Restart to update", because the
+        // previous version is still closing then.
+        public static int InstanceWaitMs(string[] args)
+        {
+            if (args == null) return 0;
+            return Array.IndexOf(args, RestartedSwitch) >= 0 || Array.IndexOf(args, ResumeSwitch) >= 0 ? RestartWaitMs : 0;
+        }
+
         private static bool OnlyDigits(string s, int maxLength)
         {
             if (string.IsNullOrEmpty(s) || s.Length > maxLength) return false;

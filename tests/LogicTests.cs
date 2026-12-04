@@ -101,6 +101,20 @@ namespace StayAwake.Tests
                 && AwakeLogic.ParseResume(new[] { "--resume", good, "02" }, nowUtc) == null
                 && AwakeLogic.ParseResume(new[] { "--resume", good, "on" }, nowUtc) == null, "a screen choice that does not exist is ignored");
 
+            // Only one Stay Awake runs at a time; after "Restart to update" the new one waits for the old one
+            Check(AwakeLogic.RestartArguments(false, null, AwakeLogic.ScreenOn) == "--restarted", "a restart while off is handed on as --restarted");
+            Check(AwakeLogic.RestartArguments(false, in2Hours, AwakeLogic.ScreenOn) == "--restarted", "a restart while off hands on no session");
+            Check(AwakeLogic.RestartArguments(true, null, AwakeLogic.ScreenOn) == "--restarted --resume 0 2", "a restart while on until stopped hands on the session");
+            Check(AwakeLogic.RestartArguments(true, in2Hours, AwakeLogic.ScreenTimeout) == "--restarted --resume " + in2Hours.Ticks + " 0", "a restart during a set time hands on its end");
+            resumed = AwakeLogic.ParseResume(AwakeLogic.RestartArguments(true, in2Hours, AwakeLogic.ScreenOffNow).Split(' '), nowUtc);
+            Check(resumed != null && resumed.EndUtc == in2Hours && resumed.Screen == AwakeLogic.ScreenOffNow, "the new version reads the session back after --restarted");
+            Check(AwakeLogic.ParseResume(AwakeLogic.RestartArguments(false, null, AwakeLogic.ScreenOn).Split(' '), nowUtc) == null, "after a restart while off the app starts as Off");
+            Check(AwakeLogic.InstanceWaitMs(new string[0]) == 0 && AwakeLogic.InstanceWaitMs(null) == 0, "a copy started by a person does not wait for the running one");
+            Check(AwakeLogic.InstanceWaitMs(new[] { "--show-update-notice", "1.5.0" }) == 0 && AwakeLogic.InstanceWaitMs(new[] { "restarted" }) == 0, "other arguments do not make it wait");
+            Check(AwakeLogic.InstanceWaitMs(AwakeLogic.RestartArguments(false, null, AwakeLogic.ScreenOn).Split(' ')) == 10000, "after a restart while off the new copy waits up to 10 seconds");
+            Check(AwakeLogic.InstanceWaitMs(AwakeLogic.RestartArguments(true, in2Hours, AwakeLogic.ScreenOn).Split(' ')) == 10000, "after a restart while on the new copy waits up to 10 seconds");
+            Check(AwakeLogic.InstanceWaitMs(new[] { "--resume", "0", "2" }) == 10000, "a copy that only gets --resume waits too");
+
             // The update notice: saved next to the app, or only on the release page
             Check(AwakeLogic.UpdateMessage("1.5.0", true) == "Version 1.5.0 is ready to install.", "a saved update is ready to install");
             Check(AwakeLogic.UpdateMessage("1.5.0", false) == "Version 1.5.0 is available.", "an update that could not be saved is only available");
