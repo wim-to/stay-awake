@@ -4,9 +4,18 @@
 
 using System;
 using System.Drawing;
+using System.Globalization;
 
 namespace StayAwake
 {
+    // A session that "Restart to update" hands to the new version: until when (UTC, or null for
+    // until stopped) and what the screen does.
+    internal sealed class ResumeState
+    {
+        public DateTime? EndUtc;
+        public int Screen;
+    }
+
     internal static class AwakeLogic
     {
         // "Keep awake" choices, in the order of the dropdown.
@@ -70,6 +79,74 @@ namespace StayAwake
                 : "Stay Awake: idle";
             // Windows shows at most 63 characters.
             return tip.Length > 63 ? tip.Substring(0, 63) : tip;
+        }
+
+        // The end of a set time is kept in UTC; the "Until ..." texts show it in local time.
+        public static DateTime? LocalEnd(DateTime? endUtc)
+        {
+            if (!endUtc.HasValue) return null;
+            return endUtc.Value.ToLocalTime();
+        }
+
+        // "Restart to update" starts the new version with "--resume <end> <screen>": the end as
+        // UTC ticks (0 for until stopped) and the number of the screen choice.
+        public const string ResumeSwitch = "--resume";
+        public const int MaxResumeHours = 1000;
+
+        public static string ResumeArguments(DateTime? endUtc, int screen)
+        {
+            long ticks = endUtc.HasValue ? endUtc.Value.Ticks : 0;
+            return ResumeSwitch + " " + ticks.ToString(CultureInfo.InvariantCulture) + " " + screen.ToString(CultureInfo.InvariantCulture);
+        }
+
+        // Reads those arguments again. Null (start as Off) unless both are plain numbers, the
+        // screen choice exists and the end is in the future and at most 1000 hours away.
+        public static ResumeState ParseResume(string[] args, DateTime nowUtc)
+        {
+            if (args == null) return null;
+            int at = Array.IndexOf(args, ResumeSwitch);
+            if (at < 0 || at + 2 >= args.Length) return null;
+            string end = args[at + 1], mode = args[at + 2];
+            if (!OnlyDigits(end, 19) || !OnlyDigits(mode, 1)) return null;
+            long ticks;
+            if (!long.TryParse(end, NumberStyles.None, CultureInfo.InvariantCulture, out ticks)) return null;
+            int screen = mode[0] - '0';
+            if (screen >= ScreenChoices.Length) return null;
+            var state = new ResumeState { Screen = screen };
+            if (ticks == 0) return state;
+            if (ticks <= nowUtc.Ticks || ticks > nowUtc.AddHours(MaxResumeHours).Ticks) return null;
+            state.EndUtc = new DateTime(ticks, DateTimeKind.Utc);
+            return state;
+        }
+
+        private static bool OnlyDigits(string s, int maxLength)
+        {
+            if (string.IsNullOrEmpty(s) || s.Length > maxLength) return false;
+            foreach (char c in s) if (c < '0' || c > '9') return false;
+            return true;
+        }
+
+        // The update notice. saved: the new version is downloaded next to the app and can be
+        // installed. Not saved: it can only be downloaded from the release page.
+        public static string UpdateMessage(string version, bool saved)
+        {
+            return "Version " + version + (saved ? " is ready to install." : " is available.");
+        }
+
+        public static string UpdateButton(bool saved) { return saved ? "Restart" : "Download"; }
+
+        public static string UpdateButtonName(bool saved) { return saved ? "Restart to update" : "Download update"; }
+
+        public static string UpdateMenuText(string version, bool saved)
+        {
+            return (saved ? "Restart to update to " : "Download version ") + version;
+        }
+
+        public static string UpdateBalloon(string version, bool saved)
+        {
+            return saved
+                ? "Version " + version + " is ready. It installs when you exit, or right-click this icon and choose Restart to update."
+                : "Version " + version + " is available. Right-click this icon and choose Download version " + version + ".";
         }
 
         public static string VersionText(Version version)

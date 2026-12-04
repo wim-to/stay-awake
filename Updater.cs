@@ -1,7 +1,9 @@
 // Automatic updates from the GitHub releases of wimvdon/stay-awake, the same behaviour as the
 // other Windows apps (Planner, Time Tracker): check 30 seconds after start and every 6 hours,
 // download a newer release in the background, offer "Restart", and otherwise install it when
-// the app exits. Builds without a release version (build.cmd, pull requests) never check.
+// the app exits. When the app's folder cannot be written to, nothing is downloaded and the
+// window offers "Download" (the release page) instead. Builds without a release version
+// (build.cmd, pull requests) never check.
 // C# 5 only (the compiler that ships with Windows).
 
 using System;
@@ -39,7 +41,7 @@ namespace StayAwake
         public static Version ParseTag(string tag)
         {
             if (string.IsNullOrEmpty(tag)) return null;
-            string s = tag.StartsWith("v") ? tag.Substring(1) : tag;
+            string s = tag.StartsWith("v", StringComparison.Ordinal) ? tag.Substring(1) : tag;
             string[] parts = s.Split('.');
             if (parts.Length != 3) return null;
             int[] n = new int[3];
@@ -80,12 +82,12 @@ namespace StayAwake
                 if (asset == null || Str(asset, "name") != AssetName) continue;
                 string url = Str(asset, "browser_download_url");
                 string digest = Str(asset, "digest");
-                if (url == null || !url.StartsWith("https://github.com/" + Repository + "/releases/download/")) return null;
-                if (digest == null || !digest.StartsWith("sha256:")) return null;
+                if (url == null || !url.StartsWith("https://github.com/" + Repository + "/releases/download/", StringComparison.Ordinal)) return null;
+                if (digest == null || !digest.StartsWith("sha256:", StringComparison.Ordinal)) return null;
                 string hex = digest.Substring("sha256:".Length).ToLowerInvariant();
                 if (hex.Length != 64) return null;
                 string page = Str(json, "html_url");
-                if (page == null || !page.StartsWith("https://github.com/" + Repository + "/releases/")) page = "https://github.com/" + Repository + "/releases/latest";
+                if (page == null || !page.StartsWith("https://github.com/" + Repository + "/releases/", StringComparison.Ordinal)) page = "https://github.com/" + Repository + "/releases/latest";
                 return new ReleaseInfo { Version = version, DownloadUrl = url, Sha256 = hex, PageUrl = page };
             }
             return null;
@@ -101,6 +103,20 @@ namespace StayAwake
                 foreach (byte b in hash) sb.Append(b.ToString("x2"));
                 return sb.ToString() == sha256Hex.ToLowerInvariant();
             }
+        }
+
+        // For the screenshots only: "--show-update-notice 1.5.0" shows the update notice for that
+        // version. Null in a build that updates itself (a release), and for anything that is not
+        // a version.
+        public const string PreviewSwitch = "--show-update-notice";
+
+        public static string PreviewVersion(string[] args, Version current)
+        {
+            if (args == null || UpdatesEnabled(current)) return null;
+            int at = Array.IndexOf(args, PreviewSwitch);
+            if (at < 0 || at + 1 >= args.Length) return null;
+            Version version = ParseTag(args[at + 1]);
+            return version == null ? null : version.ToString(3);
         }
 
         private static object Get(IDictionary<string, object> d, string key)
@@ -121,16 +137,16 @@ namespace StayAwake
     internal sealed class Updater
     {
         private readonly Control owner;
-        private readonly Action<string> onReady;
+        private readonly Action<string, bool> onReady;   // version, and whether it is saved next to the app
         private readonly string exePath;
         private readonly Version current;
         private System.Windows.Forms.Timer firstTimer, everyTimer;
         private int checking;
-        private ReleaseInfo ready;          // downloaded and checked, or null
-        private bool readyOnlyOnline;       // could not save it next to the app: open the release page instead
+        private ReleaseInfo ready;          // the newer release the window was told about, or null
+        private bool readyOnlyOnline;       // it is not saved next to the app: open the release page instead
         private bool installed;             // swapped in during this run: nothing more to do
 
-        public Updater(Control owner, Action<string> onReady)
+        public Updater(Control owner, Action<string, bool> onReady)
         {
             this.owner = owner;
             this.onReady = onReady;
@@ -155,7 +171,8 @@ namespace StayAwake
 
         public bool IsReady { get { return ready != null; } }
 
-        // Downloads in the background; tells the window on its own thread when it is ready.
+        // Downloads in the background; tells the window on its own thread when it is ready. Once
+        // the window knows about a newer version, nothing is checked or downloaded again in this run.
         public void Check()
         {
             if (ready != null || Interlocked.Exchange(ref checking, 1) == 1) return;
@@ -166,24 +183,29 @@ namespace StayAwake
                     ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
                     var info = UpdateLogic.ReadRelease(FetchLatest());
                     if (info == null || !UpdateLogic.IsNewer(info.Version, current)) return;
-                    byte[] data;
-                    using (var web = NewClient()) data = web.DownloadData(info.DownloadUrl);
-                    if (!UpdateLogic.HashMatches(data, info.Sha256)) { Log("Update download did not match its checksum"); return; }
-                    bool saved = true;
-                    try { File.WriteAllBytes(exePath + ".new", data); }
-                    catch (Exception e) { Log("Could not save the update next to the app: " + e.Message); saved = false; }
+                    // No download when it cannot be saved (the app is in a folder that cannot be
+                    // written to): the window then offers the release page.
+                    bool saved = CanSave(exePath + ".new");
+                    if (saved)
+                    {
+                        byte[] data;
+                        using (var web = NewClient()) data = web.DownloadData(info.DownloadUrl);
+                        if (!UpdateLogic.HashMatches(data, info.Sha256)) { TryDelete(exePath + ".new"); Log("Update download did not match its checksum"); return; }
+                        try { File.WriteAllBytes(exePath + ".new", data); }
+                        catch (Exception e) { Log("Could not save the update next to the app: " + e.Message); TryDelete(exePath + ".new"); saved = false; }
+                    }
                     owner.BeginInvoke(new Action(delegate
                     {
                         ready = info;
                         readyOnlyOnline = !saved;
-                        string v = info.Version.ToString(3);
-                        onReady(v);
+                        onReady(info.Version.ToString(3), saved);
                     }));
                 }
                 catch (Exception e)
                 {
                     // Offline or GitHub unreachable: the next check tries again.
                     Log("Update check failed: " + e.Message);
+                    TryDelete(exePath + ".new");
                 }
                 finally
                 {
@@ -192,17 +214,35 @@ namespace StayAwake
             });
         }
 
-        // "Restart": install and start the new version. False if nothing could be installed.
-        public bool InstallAndRestart()
+        // "Restart": install and start the new version, with these command-line arguments (the
+        // session to carry on with). False if it could not be installed or started; the app then
+        // keeps running.
+        public bool InstallAndRestart(string arguments)
         {
             if (ready == null) return false;
-            if (readyOnlyOnline || (!installed && !Swap()))
+            if (readyOnlyOnline)
             {
                 OpenReleasePage();
                 return false;
             }
-            Process.Start(exePath);
-            return true;
+            if (!installed && !Swap())
+            {
+                // It cannot be installed from here any more: the window offers the release page.
+                readyOnlyOnline = true;
+                onReady(ready.Version.ToString(3), false);
+                OpenReleasePage();
+                return false;
+            }
+            try
+            {
+                Process.Start(exePath, arguments ?? "");
+                return true;
+            }
+            catch (Exception e)
+            {
+                Log("The update is installed, but the new version could not be started: " + e.Message);
+                return false;
+            }
         }
 
         // When the app exits: install quietly, so the next start is the new version.
@@ -217,10 +257,22 @@ namespace StayAwake
             if (!File.Exists(newPath)) return false;
             try
             {
+                // The file has been on disk since the download: check it again before it becomes the app.
+                if (!UpdateLogic.HashMatches(File.ReadAllBytes(newPath), ready.Sha256))
+                {
+                    Log("The saved update no longer matches its checksum; it is not installed");
+                    TryDelete(newPath);
+                    return false;
+                }
                 TryDelete(oldPath);
                 File.Move(exePath, oldPath);
                 try { File.Move(newPath, exePath); }
-                catch { File.Move(oldPath, exePath); throw; }
+                catch
+                {
+                    try { File.Move(oldPath, exePath); }
+                    catch (Exception e) { Log("Could not put the app back after a failed update; it is now at " + oldPath + ": " + e.Message); }
+                    throw;
+                }
                 installed = true;
                 return true;
             }
@@ -231,7 +283,7 @@ namespace StayAwake
             }
         }
 
-        private void OpenReleasePage()
+        public void OpenReleasePage()
         {
             try { Process.Start(ready != null ? ready.PageUrl : "https://github.com/" + UpdateLogic.Repository + "/releases/latest"); }
             catch (Exception e) { Log("Could not open the release page: " + e.Message); }
@@ -253,6 +305,22 @@ namespace StayAwake
             // GitHub refuses requests without a User-Agent.
             web.Headers[HttpRequestHeader.UserAgent] = "StayAwake-updater";
             return web;
+        }
+
+        // Whether a file can be written at this path. Leaves an empty file behind when it can;
+        // the download then replaces it.
+        private static bool CanSave(string path)
+        {
+            try
+            {
+                using (new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.None)) { }
+                return true;
+            }
+            catch (Exception e)
+            {
+                Log("Cannot save an update next to the app: " + e.Message);
+                return false;
+            }
         }
 
         private static void TryDelete(string path)

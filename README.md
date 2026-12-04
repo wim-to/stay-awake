@@ -12,15 +12,15 @@ A tiny Windows app that keeps your PC awake, for a set time or until you stop it
 - **Start automatically when opened:** switch it on and the app starts keeping awake as soon as you open it, with the default options (until stopped, screen on). The choice is remembered (in `HKEY_CURRENT_USER\Software\Stay Awake`).
 - Tray icon (grey = idle, green = active) with Show / Start / Stop / Exit
 - Your power settings aren't changed. The app only asks Windows to stay awake while it's active, and that ends when you stop it or exit.
-- **Updates itself**, like the other Windows apps (Planner, Time Tracker): 30 seconds after it starts and every 6 hours it checks the [latest release](https://github.com/wimvdon/stay-awake/releases/latest). A newer version is downloaded in the background, and the window and the tray menu offer **Restart**. If you don't restart, the update is installed when you exit.
+- **Updates itself**, like the other Windows apps (Planner, Time Tracker): 30 seconds after it starts and every 6 hours it checks the [latest release](https://github.com/wimvdon/stay-awake/releases/latest). A newer version is downloaded in the background, and the window and the tray menu offer **Restart**. Restarting while the app keeps the PC awake carries on where it was: the same end time and the same screen choice. If you don't restart, the update is installed when you exit. When the app is in a folder it can't write to, nothing is downloaded: the window and the tray menu say the version is available and offer **Download**, which opens the release page.
 
 ## Install
 
-Download `Stay-Awake.exe` from the [latest release](https://github.com/wimvdon/stay-awake/releases/latest) and put it in a folder of your own, for example `%LOCALAPPDATA%\Programs\Stay Awake`. The app updates by replacing its own file, so it needs a folder you can write to (not `Program Files`; there it opens the release page instead). Windows SmartScreen may warn because the program isn't code-signed: choose **More info › Run anyway**.
+Download `Stay-Awake.exe` from the [latest release](https://github.com/wimvdon/stay-awake/releases/latest) and put it in a folder of your own, for example `%LOCALAPPDATA%\Programs\Stay Awake`. The app updates by replacing its own file, so it needs a folder you can write to (not `Program Files`; there it only tells you about a new version and opens the release page). Windows SmartScreen may warn because the program isn't code-signed: choose **More info › Run anyway**.
 
 ## Privacy
 
-The app sends nothing about you. Its only network traffic is the update check: it asks GitHub (api.github.com) for the latest release and downloads it from github.com, which sees what any download sends (such as your IP address), under [GitHub's privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement). The download is only installed when its SHA-256 checksum matches the one GitHub lists for the release.
+The app sends nothing about you. Its only network traffic is the update check: it asks GitHub (api.github.com) for the latest release and downloads it from github.com, which sees what any download sends (such as your IP address), under [GitHub's privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement). The download is only installed when its SHA-256 checksum matches the one GitHub lists for the release. The checksum is checked when the file is downloaded and once more right before it is installed.
 
 ## Design
 
@@ -29,8 +29,8 @@ The window looks like a page of Windows 11 Settings (Fluent 2). These are this a
 - **Status card** at the top: the state in large text ("Off", "On for 0:42:10", "0:59:58 left"), what it means under it, and the Start or Stop button at the right. Start is the one button in the Windows accent colour; Stop and Restart are neutral buttons.
 - **Setting cards:** one card per option (64 px high, 6 px corners, 4 px apart) with an icon, a title and its control at the right. The Duration row only shows while *For a set time* is chosen, and the window grows to fit it.
 - **Dropdowns** for "Keep awake" and "Screen": a field with the current choice and a chevron that opens a list in which the current choice is marked. Keyboard: Tab to reach it, Space, Enter, F4 or Alt+Down to open, Up and Down to change the choice.
-- **Switch** with "On" or "Off" in words for "Start automatically when opened". Space toggles it.
-- **Message bar** (green, with a Restart button) when a new version is ready to install.
+- **Switch** with "On" or "Off" in words for "Start automatically when opened". A click with the left mouse button or Space toggles it.
+- **Message bar** (green) when there is a new version: "Version 1.5.0 is ready to install." with a Restart button, or "Version 1.5.0 is available." with a Download button when it could not be saved next to the app.
 - **Version** as a small caption at the bottom left.
 - **Icons** are glyphs from the Windows icon font: Segoe Fluent Icons on Windows 11, with Segoe MDL2 Assets as the fallback on Windows 10 (the same code points).
 - Light or dark and the accent colour follow Windows. Text is never smaller than 12 px and has a contrast of at least 4.5:1 in both themes; an accent colour that would be hard to read on is darkened or lightened until it is.

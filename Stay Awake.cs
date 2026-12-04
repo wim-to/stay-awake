@@ -465,10 +465,13 @@ namespace StayAwake
                 if (Enabled)
                 {
                     // A slightly stronger bottom stroke, as on Windows 11 controls.
-                    var old = g.Clip;
-                    g.SetClip(new RectangleF(0, Height - 1, Width, 1));
-                    using (var b = new SolidBrush(Theme.ControlStrokeBottom)) g.FillPath(b, path);
-                    g.Clip = old;
+                    // g.Clip hands out a copy each time, so it is disposed here.
+                    using (var old = g.Clip)
+                    {
+                        g.SetClip(new RectangleF(0, Height - 1, Width, 1));
+                        using (var b = new SolidBrush(Theme.ControlStrokeBottom)) g.FillPath(b, path);
+                        g.Clip = old;
+                    }
                 }
             }
 
@@ -523,7 +526,8 @@ namespace StayAwake
     }
 
     // A Fluent toggle switch: "On" or "Off" in words, then a 40 x 20 px track with a thumb, filled
-    // with the accent when on. A click or Space toggles it. Screen readers see a check button.
+    // with the accent when on. A click with the left mouse button or Space toggles it. Screen
+    // readers see a check button.
     internal class FluentSwitch : Control
     {
         private bool isOn, hover;
@@ -567,10 +571,11 @@ namespace StayAwake
         protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
         protected override void OnMouseDown(MouseEventArgs e) { Focus(); base.OnMouseDown(e); }
 
-        protected override void OnClick(EventArgs e)
+        // Only the left button: a right or middle click changes nothing.
+        protected override void OnMouseClick(MouseEventArgs e)
         {
-            Checked = !Checked;
-            base.OnClick(e);
+            if (e.Button == MouseButtons.Left) Checked = !Checked;
+            base.OnMouseClick(e);
         }
 
         protected override void OnKeyDown(KeyEventArgs e)
@@ -672,7 +677,8 @@ namespace StayAwake
     }
 
     // A Fluent number box: rounded field, stronger bottom stroke, accent underline while focused.
-    // Up and Down (and the mouse wheel) change the value.
+    // Up and Down (and the mouse wheel) change the value. Only the text box inside takes the
+    // keyboard focus: the frame around it is not a Tab stop, so Tab and Shift+Tab pass through.
     internal class NumberBox : Control
     {
         private readonly TextBox box;
@@ -683,6 +689,8 @@ namespace StayAwake
         public NumberBox(string accessibleName)
         {
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            SetStyle(ControlStyles.Selectable, false);
+            TabStop = false;
             box = new TextBox { BorderStyle = BorderStyle.None, TextAlign = HorizontalAlignment.Center, AccessibleName = accessibleName, MaxLength = 3 };
             AccessibleName = accessibleName;
             Controls.Add(box);
@@ -752,16 +760,26 @@ namespace StayAwake
                 if (Enabled)
                 {
                     // Bottom stroke: strong at rest, a 2 px accent line while focused.
-                    var old = g.Clip;
+                    // g.Clip hands out a copy each time, so it is disposed here.
                     float lineH = box.Focused ? Theme.S(2) : 1;
-                    g.SetClip(new RectangleF(0, Height - lineH, Width, lineH));
-                    using (var b = new SolidBrush(box.Focused ? Theme.Accent : Theme.ControlStrokeStrong)) g.FillPath(b, path);
-                    g.Clip = old;
+                    using (var old = g.Clip)
+                    {
+                        g.SetClip(new RectangleF(0, Height - lineH, Width, lineH));
+                        using (var b = new SolidBrush(box.Focused ? Theme.Accent : Theme.ControlStrokeStrong)) g.FillPath(b, path);
+                        g.Clip = old;
+                    }
                 }
             }
         }
 
         protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); box.Focus(); }
+
+        // A click on the frame around the text box puts the cursor in the text box.
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button == MouseButtons.Left && box.Enabled) box.Focus();
+        }
     }
 
     // Menus in Fluent style (the tray menu and the dropdown lists): flyout colours, rounded hover
@@ -849,15 +867,19 @@ namespace StayAwake
         private readonly int pad, cardW, heroTextW;
 
         private bool active;
+        // Start and end are kept in UTC, so a change of the clock for summer time or another
+        // time zone does not move the end. Only the "Until ..." texts show local time.
         private DateTime startTime;
         private DateTime? endTime;
+        private bool updateSaved;
         private bool reallyExit;
         private bool showUpdate;
         private bool layoutPending;
 
         // previewUpdate: only for scripts\screenshots.ps1, shows the update notice for that version
         // without an update being there.
-        public MainForm(string previewUpdate)
+        // resume: the session to carry on with after "Restart to update", or null.
+        internal MainForm(string previewUpdate, ResumeState resume)
         {
             Text = "Stay Awake";
             FormBorderStyle = FormBorderStyle.FixedSingle;
@@ -887,13 +909,13 @@ namespace StayAwake
             btnStartStop.Click += delegate { if (active) StopAwake(); else StartAwake(); };
             heroCard.Controls.AddRange(new Control[] { lblBig, lblDetail, btnStartStop });
 
-            // Update notice: a message bar, shown only when a new version is downloaded (Updater.cs).
+            // Update notice: a message bar, shown only when a new version is there (Updater.cs).
+            // ShowUpdateNotice gives the button its text: "Restart", or "Download" when the new
+            // version could not be saved next to the app.
             updateBar = new MessageBar { Visible = false, TabIndex = 1 };
-            btnRestart = new FluentButton { Text = "Restart", AccessibleName = "Restart to update", Font = Theme.BodyStrong };
-            btnRestart.Size = new Size(Theme.TextWidth("Restart", Theme.BodyStrong) + S(34), S(32));
+            btnRestart = new FluentButton { Font = Theme.BodyStrong };
             btnRestart.Click += delegate { RestartToUpdate(); };
             updateBar.Controls.Add(btnRestart);
-            updateBar.ReservedRight = S(8) + btnRestart.Width + S(12);
 
             // One setting card per option. How long:
             keepCard = new Card { Glyph = Theme.GlyphClock, Title = "Keep awake", TabIndex = 2 };
@@ -964,8 +986,9 @@ namespace StayAwake
             updater = new Updater(this, OnUpdateReady);
             updater.Start();
 
-            if (previewUpdate != null) ShowUpdateNotice(previewUpdate);
-            if (swStartOnOpen.Checked) StartAwake();
+            if (previewUpdate != null) ShowUpdateNotice(previewUpdate, true);
+            if (resume != null) ResumeAwake(resume);
+            else if (swStartOnOpen.Checked) StartAwake();
         }
 
         // Puts everything in its place from top to bottom and makes the window fit. The status
@@ -1045,26 +1068,38 @@ namespace StayAwake
             return right - width;
         }
 
-        // A new version is downloaded: offer "Restart"; otherwise it installs when the app exits.
-        private void OnUpdateReady(string version)
+        // A new version is there. saved: it is downloaded next to the app, so offer "Restart"
+        // (otherwise it installs when the app exits). Not saved (the app's folder cannot be
+        // written to): offer "Download", which opens the release page.
+        private void OnUpdateReady(string version, bool saved)
         {
-            ShowUpdateNotice(version);
+            ShowUpdateNotice(version, saved);
             if (!Visible)
-                tray.ShowBalloonTip(3000, "Stay Awake", "Version " + version + " is ready. It installs when you exit, or right-click this icon and choose Restart to update.", ToolTipIcon.Info);
+                tray.ShowBalloonTip(3000, "Stay Awake", AwakeLogic.UpdateBalloon(version, saved), ToolTipIcon.Info);
         }
 
-        private void ShowUpdateNotice(string version)
+        private void ShowUpdateNotice(string version, bool saved)
         {
-            updateBar.Message = "Version " + version + " is ready to install.";
-            trayUpdate.Text = "Restart to update to " + version;
+            updateSaved = saved;
+            updateBar.Message = AwakeLogic.UpdateMessage(version, saved);
+            btnRestart.Text = AwakeLogic.UpdateButton(saved);
+            btnRestart.AccessibleName = AwakeLogic.UpdateButtonName(saved);
+            btnRestart.Size = new Size(Theme.TextWidth(btnRestart.Text, Theme.BodyStrong) + Theme.S(34), Theme.S(32));
+            updateBar.ReservedRight = Theme.S(8) + btnRestart.Width + Theme.S(12);
+            updateBar.Invalidate();
+            trayUpdate.Text = AwakeLogic.UpdateMenuText(version, saved);
             trayUpdate.Visible = true;
             showUpdate = true;
             Relayout();
         }
 
+        // "Restart": installs and starts the new version, which carries on with the session that
+        // is running now. "Download": opens the release page.
         private void RestartToUpdate()
         {
-            if (!updater.InstallAndRestart()) return;
+            if (!updateSaved) { updater.OpenReleasePage(); return; }
+            string arguments = active ? AwakeLogic.ResumeArguments(endTime, ddScreen.SelectedIndex) : "";
+            if (!updater.InstallAndRestart(arguments)) return;
             reallyExit = true;
             Close();
         }
@@ -1116,20 +1151,35 @@ namespace StayAwake
             {
                 var span = AwakeLogic.Duration(nudHours.Value, nudMinutes.Value);
                 if (span.TotalMinutes < 1) return; // Start is disabled then; this covers the tray item.
-                endTime = DateTime.Now + span;
+                endTime = DateTime.UtcNow + span;
             }
             else
             {
                 endTime = null;
             }
 
+            BeginAwake();
+
+            if (ddScreen.SelectedIndex == AwakeLogic.ScreenOffNow) TurnScreenOff();
+        }
+
+        // After "Restart to update": carry on with the session the previous version was running.
+        // The screen is not turned off again; the person has just clicked Restart.
+        private void ResumeAwake(ResumeState resume)
+        {
+            ddScreen.SelectedIndex = resume.Screen;
+            ddKeepAwake.SelectedIndex = resume.EndUtc.HasValue ? AwakeLogic.Timed : AwakeLogic.UntilStopped;
+            endTime = resume.EndUtc;
+            BeginAwake();
+        }
+
+        private void BeginAwake()
+        {
             active = true;
-            startTime = DateTime.Now;
+            startTime = DateTime.UtcNow;
             ApplyExecutionState();
             tick.Start();
             UpdateUi();
-
-            if (ddScreen.SelectedIndex == AwakeLogic.ScreenOffNow) TurnScreenOff();
         }
 
         private void StopAwake()
@@ -1151,7 +1201,7 @@ namespace StayAwake
         private void OnTick(object sender, EventArgs e)
         {
             if (!active) return;
-            if (endTime.HasValue && DateTime.Now >= endTime.Value)
+            if (endTime.HasValue && DateTime.UtcNow >= endTime.Value)
             {
                 StopAwake();
                 tray.ShowBalloonTip(3000, "Stay Awake", "Time is up. Normal power settings are back.", ToolTipIcon.Info);
@@ -1195,9 +1245,10 @@ namespace StayAwake
 
         private void UpdateStatusText()
         {
-            string big = AwakeLogic.BigText(active, DateTime.Now, startTime, endTime);
+            DateTime? endLocal = AwakeLogic.LocalEnd(endTime);
+            string big = AwakeLogic.BigText(active, DateTime.UtcNow, startTime, endTime);
             string detail = active
-                ? AwakeLogic.ActiveDetail(ddScreen.SelectedIndex, endTime)
+                ? AwakeLogic.ActiveDetail(ddScreen.SelectedIndex, endLocal)
                 : AwakeLogic.IdleDetail(ddKeepAwake.SelectedIndex, nudHours.Value, nudMinutes.Value);
 
             // A very long time ("On for 100:00:00") gets the next smaller size instead of being cut off.
@@ -1210,7 +1261,7 @@ namespace StayAwake
                 Relayout();
             }
 
-            tray.Text = AwakeLogic.TrayTip(active, endTime);
+            tray.Text = AwakeLogic.TrayTip(active, endLocal);
         }
 
         private void TurnScreenOff()
@@ -1244,12 +1295,21 @@ namespace StayAwake
                 tray.ShowBalloonTip(2500, "Stay Awake", "Still running in the tray. Right-click the icon to exit.", ToolTipIcon.Info);
                 return;
             }
+            // Nothing is cleaned up here: Windows also asks this when it shuts down, and that
+            // shutdown can still be cancelled, after which the app carries on as it was.
+            base.OnFormClosing(e);
+        }
+
+        // The window is really closed: the app exits.
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
             SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
+            tick.Stop();
             Native.SetThreadExecutionState(Native.ExecutionState.Continuous);
             updater.InstallOnExit();
             tray.Visible = false;
             tray.Dispose();
-            base.OnFormClosing(e);
+            base.OnFormClosed(e);
         }
 
         // Icons are embedded resources, generated by make-icon.ps1.
@@ -1270,15 +1330,17 @@ namespace StayAwake
             using (var g = Graphics.FromHwnd(IntPtr.Zero))
                 Theme.Scale = g.DpiX / 96f;
 
-            // For the screenshots only: "--show-update-notice 1.5.0" shows the update notice.
-            string previewUpdate = null;
-            for (int i = 0; i + 1 < args.Length; i++)
-                if (args[i] == "--show-update-notice") previewUpdate = args[i + 1];
+            // For the screenshots only: "--show-update-notice 1.5.0" shows the update notice. It
+            // only works in a build that never updates itself (version 0.0.0), not in a release.
+            string previewUpdate = UpdateLogic.PreviewVersion(args, Assembly.GetExecutingAssembly().GetName().Version);
+
+            // After "Restart to update": the session the previous version was running.
+            ResumeState resume = AwakeLogic.ParseResume(args, DateTime.UtcNow);
 
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             Theme.Load();
-            Application.Run(new MainForm(previewUpdate));
+            Application.Run(new MainForm(previewUpdate, resume));
         }
     }
 }

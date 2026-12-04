@@ -16,6 +16,7 @@ public static class Win {
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, IntPtr e);
   public static void Click(int x, int y) { SetCursorPos(x, y); mouse_event(2, 0, 0, 0, IntPtr.Zero); mouse_event(4, 0, 0, 0, IntPtr.Zero); }
+  public static void RightClick(int x, int y) { SetCursorPos(x, y); mouse_event(8, 0, 0, 0, IntPtr.Zero); mouse_event(16, 0, 0, 0, IntPtr.Zero); }
 }
 
 // What the app tells screen readers (Microsoft Active Accessibility): name, role, value and state.
@@ -46,6 +47,17 @@ public static class Acc {
       return true;
     }, IntPtr.Zero);
     return found;
+  }
+
+  // The name of the visible control inside a window that has the keyboard focus. A frame around
+  // a text box comes before the text box itself, so the last match is the innermost one.
+  public static string FocusedName(IntPtr window) {
+    string name = null;
+    EnumChildWindows(window, delegate(IntPtr h, IntPtr l) {
+      if (IsWindowVisible(h) && (State(h) & StateFocused) != 0) name = Name(h);
+      return true;
+    }, IntPtr.Zero);
+    return name;
   }
 
   // All controls of a window as lines of text, for the log.
@@ -139,6 +151,16 @@ function Find-Control([IntPtr]$h, [string]$name, [string]$what) {
 function Click-At([IntPtr]$h, [int]$x, [int]$y) {
     [Win]::SetForegroundWindow($h) | Out-Null
     [Win]::Click($x, $y)
+    [Win]::SetCursorPos(0, 0) | Out-Null
+    Start-Sleep -Milliseconds 500
+}
+
+# A click with the right mouse button in the middle of a control.
+function RightClick-Control([IntPtr]$h, [IntPtr]$control) {
+    $r = New-Object Win+RECT
+    [Win]::GetWindowRect($control, [ref]$r) | Out-Null
+    [Win]::SetForegroundWindow($h) | Out-Null
+    [Win]::RightClick([int](($r.L + $r.R) / 2), [int](($r.T + $r.B) / 2))
     [Win]::SetCursorPos(0, 0) | Out-Null
     Start-Sleep -Milliseconds 500
 }
@@ -237,6 +259,15 @@ foreach ($mode in 'light', 'dark') {
     Send-Keys $h '{UP}{ENTER}'
     Expect ([Acc]::Value($keep) -eq 'Until stopped') "$mode`: Up and Enter choose from the open list"
     Send-Keys $h '{DOWN}'
+    # Tab goes through the Hours and Minutes boxes, and Shift+Tab goes back out of them.
+    Send-Keys $h '{TAB}'
+    Expect ([Acc]::FocusedName($h) -eq 'Hours') "$mode`: Tab goes from Keep awake to Hours"
+    Send-Keys $h '{TAB}'
+    Expect ([Acc]::FocusedName($h) -eq 'Minutes') "$mode`: Tab goes from Hours to Minutes"
+    Send-Keys $h '+{TAB}'
+    Expect ([Acc]::FocusedName($h) -eq 'Hours') "$mode`: Shift+Tab goes from Minutes back to Hours"
+    Send-Keys $h '+{TAB}'
+    Expect (Has-Focus $keep) "$mode`: Shift+Tab goes from Hours back to Keep awake"
     Click-Control $h (Find-Control $h 'Start' $mode)
     Start-Sleep -Seconds 2
     Find-Control $h 'Stop' $mode | Out-Null
@@ -255,6 +286,9 @@ Expect (-not (Is-Checked $switch)) "the switch is off at first"
 Click-Control $h $switch
 Expect (Is-Checked $switch) "a click turns the switch on"
 Expect ((Get-ItemProperty -Path $settings -Name StartOnOpen).StartOnOpen -eq 1) "the switch saves Start automatically when opened"
+RightClick-Control $h $switch
+Expect (Is-Checked $switch) "a click with the right mouse button leaves the switch as it is"
+Expect ((Get-ItemProperty -Path $settings -Name StartOnOpen).StartOnOpen -eq 1) "a click with the right mouse button saves nothing"
 Shot $h "window-light-switch-on.png"
 Send-Keys $h ' '
 Expect (-not (Is-Checked $switch)) "Space turns the switch off"

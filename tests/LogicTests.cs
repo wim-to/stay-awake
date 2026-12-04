@@ -65,6 +65,51 @@ namespace StayAwake.Tests
             Check(AwakeLogic.TrayTip(true, end) == "Stay Awake: active until " + end.Value.ToString("t"), "tray text for a set time");
             Check(AwakeLogic.TrayTip(true, end).Length <= 63, "tray text fits what Windows allows");
 
+            // The end is kept in UTC and shown in local time
+            var endUtc = new DateTime(2026, 3, 29, 0, 30, 0, DateTimeKind.Utc);
+            Check(AwakeLogic.LocalEnd(endUtc).Value == endUtc.ToLocalTime() && AwakeLogic.LocalEnd(endUtc).Value.Kind == DateTimeKind.Local, "the end is shown in local time");
+            Check(!AwakeLogic.LocalEnd(null).HasValue, "until stopped has no end to show");
+            Check(AwakeLogic.BigText(true, endUtc.AddMinutes(-90), endUtc.AddHours(-2), endUtc) == "1:30:00 left", "what is left is counted in UTC, so a clock change does not move it");
+
+            // "Restart to update" hands the running session to the new version
+            var nowUtc = new DateTime(2026, 1, 2, 10, 0, 0, DateTimeKind.Utc);
+            DateTime in2Hours = nowUtc.AddHours(2);
+            Check(AwakeLogic.ResumeArguments(null, AwakeLogic.ScreenOn) == "--resume 0 2", "until stopped is handed on as --resume 0 and the screen choice");
+            Check(AwakeLogic.ResumeArguments(in2Hours, AwakeLogic.ScreenTimeout) == "--resume " + in2Hours.Ticks + " 0", "a set time is handed on as its end");
+            ResumeState resumed = AwakeLogic.ParseResume(AwakeLogic.ResumeArguments(in2Hours, AwakeLogic.ScreenOffNow).Split(' '), nowUtc);
+            Check(resumed != null && resumed.EndUtc == in2Hours && resumed.EndUtc.Value.Kind == DateTimeKind.Utc && resumed.Screen == AwakeLogic.ScreenOffNow, "the new version reads the end and the screen choice back");
+            resumed = AwakeLogic.ParseResume(new[] { "--resume", "0", "2" }, nowUtc);
+            Check(resumed != null && !resumed.EndUtc.HasValue && resumed.Screen == AwakeLogic.ScreenOn, "the new version reads until stopped back");
+            resumed = AwakeLogic.ParseResume(new[] { "--resume", nowUtc.AddHours(1000).Ticks.ToString(), "0" }, nowUtc);
+            Check(resumed != null, "an end exactly 1000 hours away is accepted");
+            string good = in2Hours.Ticks.ToString();
+            Check(AwakeLogic.ParseResume(new string[0], nowUtc) == null && AwakeLogic.ParseResume(null, nowUtc) == null, "without --resume the app starts as Off");
+            Check(AwakeLogic.ParseResume(new[] { "--resume" }, nowUtc) == null && AwakeLogic.ParseResume(new[] { "--resume", good }, nowUtc) == null, "--resume with a part missing is ignored");
+            Check(AwakeLogic.ParseResume(new[] { "--resume", nowUtc.Ticks.ToString(), "2" }, nowUtc) == null
+                && AwakeLogic.ParseResume(new[] { "--resume", nowUtc.AddMinutes(-1).Ticks.ToString(), "2" }, nowUtc) == null
+                && AwakeLogic.ParseResume(new[] { "--resume", "1", "2" }, nowUtc) == null, "an end that has passed is ignored");
+            Check(AwakeLogic.ParseResume(new[] { "--resume", (nowUtc.AddHours(1000).Ticks + 1).ToString(), "2" }, nowUtc) == null
+                && AwakeLogic.ParseResume(new[] { "--resume", "9223372036854775807", "2" }, nowUtc) == null
+                && AwakeLogic.ParseResume(new[] { "--resume", "99999999999999999999", "2" }, nowUtc) == null, "an end more than 1000 hours away is ignored");
+            Check(AwakeLogic.ParseResume(new[] { "--resume", "-1", "2" }, nowUtc) == null
+                && AwakeLogic.ParseResume(new[] { "--resume", " " + good, "2" }, nowUtc) == null
+                && AwakeLogic.ParseResume(new[] { "--resume", "1e18", "2" }, nowUtc) == null
+                && AwakeLogic.ParseResume(new[] { "--resume", "forever", "2" }, nowUtc) == null
+                && AwakeLogic.ParseResume(new[] { "--resume", "", "2" }, nowUtc) == null, "an end that is not a plain number is ignored");
+            Check(AwakeLogic.ParseResume(new[] { "--resume", good, "3" }, nowUtc) == null
+                && AwakeLogic.ParseResume(new[] { "--resume", good, "-1" }, nowUtc) == null
+                && AwakeLogic.ParseResume(new[] { "--resume", good, "02" }, nowUtc) == null
+                && AwakeLogic.ParseResume(new[] { "--resume", good, "on" }, nowUtc) == null, "a screen choice that does not exist is ignored");
+
+            // The update notice: saved next to the app, or only on the release page
+            Check(AwakeLogic.UpdateMessage("1.5.0", true) == "Version 1.5.0 is ready to install.", "a saved update is ready to install");
+            Check(AwakeLogic.UpdateMessage("1.5.0", false) == "Version 1.5.0 is available.", "an update that could not be saved is only available");
+            Check(AwakeLogic.UpdateButton(true) == "Restart" && AwakeLogic.UpdateButtonName(true) == "Restart to update", "a saved update offers Restart");
+            Check(AwakeLogic.UpdateButton(false) == "Download" && AwakeLogic.UpdateButtonName(false) == "Download update", "an update that could not be saved offers Download");
+            Check(AwakeLogic.UpdateMenuText("1.5.0", true) == "Restart to update to 1.5.0" && AwakeLogic.UpdateMenuText("1.5.0", false) == "Download version 1.5.0", "the tray menu offers the same");
+            Check(AwakeLogic.UpdateBalloon("1.5.0", true).Contains("installs when you exit") && AwakeLogic.UpdateBalloon("1.5.0", true).Contains("Restart to update"), "the tray message for a saved update says it installs on exit");
+            Check(!AwakeLogic.UpdateBalloon("1.5.0", false).Contains("install") && AwakeLogic.UpdateBalloon("1.5.0", false).Contains("Download version 1.5.0"), "the tray message for an update that could not be saved does not promise an install");
+
             Check(AwakeLogic.VersionText(new Version(1, 4, 0, 0)) == "Version 1.4.0", "the version caption has three numbers");
             foreach (string text in new[] { AwakeLogic.IdleDetail(0, 0, 0), AwakeLogic.IdleDetail(1, 0, 0), AwakeLogic.ActiveDetail(0, noEnd), AwakeLogic.ActiveDetail(1, end), AwakeLogic.ActiveDetail(2, noEnd) })
                 Check(text.IndexOf('\u2014') < 0 && text.IndexOf('\u2013') < 0, "no long dashes in: " + text);
