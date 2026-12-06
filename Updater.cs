@@ -1,4 +1,4 @@
-// Automatic updates from the GitHub releases of wimvdon/stay-awake, the same behaviour as the
+// Automatic updates from the GitHub releases of wim-to/stay-awake, the same behaviour as the
 // other Windows apps (Planner, Time Tracker): check 30 seconds after start and every 6 hours,
 // download a newer release in the background, offer "Restart", and otherwise install it when
 // the app exits. When the app's folder cannot be written to, nothing is downloaded and the
@@ -32,7 +32,7 @@ namespace StayAwake
     // Plain logic without Windows Forms, files or network, so tests/UpdateLogicTests.cs can run it.
     internal static class UpdateLogic
     {
-        public const string Repository = "wimvdon/stay-awake";
+        public const string Repository = "wim-to/stay-awake";
         public const string AssetName = "Stay-Awake.exe";
         public const int FirstCheckMs = 30 * 1000;
         public const int CheckEveryMs = 6 * 60 * 60 * 1000;
