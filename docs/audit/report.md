@@ -1,4 +1,4 @@
-Full audit of Stay Awake, 2026-12-04. Areas: functional bugs, visual bugs, architecture, account and data security.
+Full audit of Stay Awake. First audit 2026-12-04, second audit 2026-12-15 (this file is updated in place). Areas: functional bugs, visual bugs and wording, architecture, account and data security.
 
 # Counts
 
@@ -6,8 +6,8 @@ Full audit of Stay Awake, 2026-12-04. Areas: functional bugs, visual bugs, archi
 | --- | --- | --- | --- |
 | Critical | 0 | 0 | 0 |
 | High | 0 | 0 | 0 |
-| Medium | 0 | 0 | 0 |
-| Low | 5 | 0 | 5 |
+| Medium | 2 | 1 | 1 |
+| Low | 6 | 3 | 3 |
 
 # Findings
 
@@ -15,40 +15,38 @@ Details of each finding (what happens, how it is reached, evidence) are in `docs
 
 | Id | Title | Severity | Evidence | Status | Note |
 | --- | --- | --- | --- | --- | --- |
-| S-1 | Update trust is "whoever can publish a release", no code signature; digest comes from the same API answer | Low | SUSPECTED (design limit, documented as unsigned) | **OPEN** | Low: not fixed in this audit |
-| S-2 | Small time gap between the final hash check and the move into place | Low | CONFIRMED (code), exploitable only if the folder is writable by another account | **OPEN** | Low: not fixed in this audit |
-| S-3 | Install is two renames; if the process is killed between them the app file is missing | Low | SUSPECTED | **OPEN** | Low: not fixed in this audit |
-| S-4 | "Until 3:15 PM" has no date for sessions longer than a day (hours go to 999) | Low | CONFIRMED | **OPEN** | Low: not fixed in this audit |
-| S-5 | After "Restart to update" the "On for ..." counter starts again from 0 and the hours/minutes boxes are not filled | Low | CONFIRMED | **OPEN** | Low: not fixed in this audit |
+| B-1 | Typing more than 59 in the Minutes field kept only the first digit ("90" ran for 9 minutes) | Medium | CONFIRMED | **FIXED** | 90 now counts as 59, as in a standard Windows number field |
+| R-1 | Copies of version 2.2.1 or older cannot update themselves since the repository moved to wim-to | Medium | CONFIRMED in the old code | **OPEN** | Cannot be fixed in a new version: one manual download on each PC that still has 2.2.1 or older |
+| S-4 | "Until 3:15 PM" had no date for a set time that ends on another day | Low | CONFIRMED | **FIXED** | The window and the tray text show the date when the end is not today |
+| S-5 | After "Restart" the "On for ..." time started again from 0 and the Duration fields showed 1 h 0 min | Low | CONFIRMED | **FIXED** | The start is handed on to the new version |
+| U-1 | The tray icon said "idle", "active" and "(unlimited)" where the window says "Off", "On" and "Until stopped" | Low | CONFIRMED | **FIXED** | One set of words |
+| S-1 | Update trust is "whoever can publish a release", no code signature; digest comes from the same API answer | Low | SUSPECTED (design limit, documented as unsigned) | **OPEN** | See proposals |
+| S-2 | Small time gap between the final hash check and the move into place | Low | CONFIRMED (code), exploitable only if the folder is writable by another account | **OPEN** | Not reachable in the documented install folder |
+| S-3 | Install is two renames; if the process is killed between them the app file is missing | Low | SUSPECTED | **OPEN** | The fix (`File.Replace` on a running program) cannot be tried without a Windows PC |
 
-# Proposals
+# Proposals (the owner decides)
 
-None.
+- **Code signing (S-1).** Sign `Stay-Awake.exe` and let the updater check the signature. It removes the SmartScreen warning and makes an update depend on more than the GitHub account. It needs a paid certificate and a secret in the release workflow.
 
 # Visual pass
 
-Not done: a Windows tray app with one small settings window, and no screenshot workflow in the repository. The code review of the window found nothing to report.
+The window cannot run on Linux. The look was checked by reading the drawing code and the tested colour pairs, and with the pictures the Windows runner takes on every build (light and dark: off, on, a set time, the open lists, the update notice, the switch, and now a session carried on after Restart). Nothing to report beyond U-1.
 
 # Verified sound
 
-- Download verification: HTTPS only for the API call; the asset URL must start with the fixed `https://github.com/wimvdon/stay-awake/releases/download/` (a look-alike host such as `https://github.com.evil/...` fails the prefix; tests cover a foreign host and a case-changed prefix, tests/UpdateLogicTests.cs:77,80); the release page URL is forced to the repo prefix; digest must be `sha256:` plus 64 hex chars; hash compared (case-insensitive hex) before the file is written, and again right before install (Updater.cs:186-198, 261-266). Mismatch deletes the file and logs.
-- Which repo: hard-coded `wimvdon/stay-awake`; `git remote` of this checkout is the same repository.
-- Downgrade/replay: `IsNewer` compares major.minor.build and ignores 4th part; a tag that is not `vX.Y.Z` with digits only (max 6 each) is ignored (`ParseTag`). `/releases/latest` excludes drafts and pre-releases.
-- Builds without a release version (0.0.0) never check; the `--show-update-notice` preview is disabled in releases.
-- Resume arguments: digits only, bounded, future end only, screen index range-checked (Logic.cs:104-120); `Process.Start(exePath, arguments)` receives only a fixed switch and numbers built by the app, so no argument injection.
-- Single instance: mutex acquired before anything else, before the update leftovers are deleted (Stay Awake.cs:1418-1429); a copy started after "Restart" waits up to 10 s; abandoned mutex (crashed owner) is taken over; a refused mutex lets the app run rather than not start. The registered message cannot trigger anything but "show window".
-- Power request release: set only on the UI thread; `StopAwake`, timed expiry (OnTick, Stay Awake.cs:1216-1220) and `OnFormClosed` clear it, and the OS drops a thread's request when the process or thread ends, so a crash or kill does not leave the PC awake. Closing the window while active hides to tray by design; Windows shutdown is not cancelled (`CloseReason` check, 1311-1323).
-- Timed sessions use UTC for the end time (no DST problem); the resume end is also UTC ticks.
-- Update bytes are held in memory and written only after the hash matches; a failed or offline check deletes the partial `.new` (Updater.cs:200-206, 209-214). A rollback is attempted when the second rename fails.
-- Workflows: top-level permissions read-only, write only on the publish job; tag/branch inputs go through `env:`; release refuses non-main, existing tags and "no changes".
-- Release page, mutex name and registry key contain no secrets; nothing sensitive is logged (`Trace.WriteLine` only).
+See `docs/audit/findings.md`, "Verified sound". In short: the download check (HTTPS, fixed repository, SHA-256 before saving and again before installing), the single running copy, the release of the power request on Stop, on the end of a set time, on exit and on a crash, the arguments a restart hands on, the workflows' permissions, and no secrets or personal data anywhere.
 
 # Residual risks
 
-Nothing could be compiled or run here (no .NET on Linux), so the tests in `tests/` ran in CI only. The exe is not code-signed (S-1, in the README).
+- The exe is not code-signed (S-1, in the README).
+- The swap of the files, the download and the controls have no unit tests; the click-through in CI covers the window.
+- "Turn off now" on a laptop with Modern Standby on battery was not tried.
 
 # Gates, baseline and final
 
-| Gate | Baseline | Final |
+| Gate | Baseline (main) | Final (this branch) |
 | --- | --- | --- |
-| Build and tests | green on main (CI) | CI on this pull request |
+| Update logic tests | 26 passed | 26 passed |
+| Window logic tests | 154 passed | 184 passed |
+| Whole app compiles (C# 5) | yes | yes |
+| Build, tests and click-through on Windows | green (CI) | CI on the pull request |

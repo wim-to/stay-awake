@@ -1,31 +1,31 @@
 # Inventory (stay-awake)
 
 ## Screens
-Single window (status card Start/Stop, update bar, cards: Keep awake, Duration, Screen, Start automatically when opened), tray icon with context menu (Open, Start/Stop, "Restart to update"/"Download", Exit), balloon tips. No web views, no extra windows.
+Single window (status card Start/Stop, update bar, cards: Keep awake, Duration, Screen, Start automatically when opened), tray icon with context menu (Show window, Start/Stop, "Restart to update to x"/"Download version x", Exit) and a tooltip ("Stay Awake: off", "on until stopped", "on until" and the end), balloon tips. No web views, no extra windows.
 
 ## Command-line switches
 | Switch | Where parsed | Guard |
 |---|---|---|
-| `--restarted` | Logic.cs:125, `InstanceWaitMs` (137) | none needed; only makes a new copy wait up to 10 s for the mutex |
-| `--resume <ticks> <screen>` | Logic.cs:104-120 | digits only, 19 and 1 chars, end must be in the future and within 1000 h, screen index in range |
+| `--restarted` | Logic.cs:165, `InstanceWaitMs` (177) | none needed; only makes a new copy wait up to 10 s for the mutex |
+| `--resume <end ticks> <screen> [<start ticks>]` | Logic.cs:129-151 | digits only, 19 and 1 chars, end must be in the future and within 1000 h, screen index in range; the start is optional (versions up to 2.2.2 do not send it) and is dropped unless it is a plain number that is not in the future |
 | `--show-update-notice <ver>` | Updater.cs:123-131 | only when the build version is 0.0.0 (local builds) |
 
 ## Files and registry
 - `<app>.exe.new` / `<app>.exe.old` next to the running exe (Updater.cs:160-161, 254-285). Created and deleted by the updater; deleted at every start.
-- `HKCU\Software\Stay Awake\StartOnOpen` (DWORD), read/written by the app (Stay Awake.cs:660-689). Read: `HKCU\...\Themes\Personalize`, `HKCU\...\DWM\AccentColor`.
+- `HKCU\Software\Stay Awake\StartOnOpen` (DWORD), read/written by the app (Stay Awake.cs:661-690). Read: `HKCU\...\Themes\Personalize`, `HKCU\...\DWM\AccentColor`.
 - Embedded icons only; no other data, no logs (Trace.WriteLine only).
 
 ## Single-instance / IPC
-Named mutex `Local\StayAwake-3c1f6a52-...` (per logon session) and a registered window message `StayAwake.Show-...` broadcast with `HWND_BROADCAST` (Stay Awake.cs:1350-1415). No pipe/socket.
+Named mutex `Local\StayAwake-3c1f6a52-...` (per logon session) and a registered window message `StayAwake.Show-...` broadcast with `HWND_BROADCAST` (Stay Awake.cs:1361-1426). No pipe/socket.
 
 ## Power request
-`SetThreadExecutionState(Continuous | SystemRequired [| DisplayRequired])` on the UI thread: set in `ApplyExecutionState` (Stay Awake.cs:1206-1211, refreshed every tick), cleared with `Continuous` alone in `StopAwake` (1202) and in `OnFormClosed` (1331). The state belongs to the thread, so process exit or crash drops it.
+`SetThreadExecutionState(Continuous | SystemRequired [| DisplayRequired])` on the UI thread: set in `ApplyExecutionState` (Stay Awake.cs:1218-1223, refreshed every tick), cleared with `Continuous` alone in `StopAwake` (1214) and in `OnFormClosed` (1344). The state belongs to the thread, so process exit or crash drops it.
 
 ## Network (only the updater)
 | Request | Code | Notes |
 |---|---|---|
-| GET `https://api.github.com/repos/wimvdon/stay-awake/releases/latest` | Updater.cs:292-300 | unauthenticated, User-Agent `StayAwake-updater`, TLS 1.2 enabled |
-| GET `browser_download_url` of asset `Stay-Awake.exe` | Updater.cs:192 | must start with `https://github.com/wimvdon/stay-awake/releases/download/` (Updater.cs:84); redirects are followed by WebClient; integrity by SHA-256 `digest` from the API answer |
+| GET `https://api.github.com/repos/wim-to/stay-awake/releases/latest` | Updater.cs:292-300 | unauthenticated, User-Agent `StayAwake-updater`, TLS 1.2 enabled |
+| GET `browser_download_url` of asset `Stay-Awake.exe` | Updater.cs:192 | must start with `https://github.com/wim-to/stay-awake/releases/download/` (Updater.cs:84); redirects are followed by WebClient; integrity by SHA-256 `digest` from the API answer |
 | Open release page in the browser | Updater.cs:286-290 | URL forced to start with the repo's release path |
 Check 30 s after start and every 6 h; stops once a newer version is ready.
 

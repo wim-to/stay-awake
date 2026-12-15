@@ -1,5 +1,20 @@
 # Baseline (stay-awake)
 
-- CI on `main`: green (checked by the lead); the Build workflow compiles, runs `tests\run-tests.cmd` (UpdateLogicTests + LogicTests), takes screenshots and checks the second-start behaviour on a Windows runner.
-- Local gates: **could not run**. No dotnet/mono/csc on this machine, so `tests/run-tests.cmd` (needs the Windows .NET Framework `csc.exe`) is not runnable here. No other test or lint tooling exists.
-- I read `tests/UpdateLogicTests.cs` and `tests/LogicTests.cs` to see what is covered: release parsing (tag, asset name, URL prefix, digest), hash matching, `IsNewer`, resume arguments, instance wait. Swap, download, mutex handling, power-request release and the UI are not unit tested (only the screenshot script clicks through the UI).
+## Audit of 2026-12-15
+
+- CI on `main` (commit 1b80e7f): Build green, Release green (v2.2.2).
+- Local, on Linux with Mono 6.8 (the same sources and references as `tests\run-tests.cmd`, compiled with `mcs -langversion:5`):
+
+| Gate | Baseline (main, 1b80e7f) | Final (this branch) |
+| --- | --- | --- |
+| `tests/UpdateLogicTests.cs` | 26 passed, 0 failed | 26 passed, 0 failed |
+| `tests/LogicTests.cs` | 154 passed, 0 failed | 184 passed, 0 failed |
+| Whole app compiles (C# 5, 0 warnings) | yes | yes |
+| Build, tests, click-through and pictures on Windows | green on main (CI) | CI on the pull request |
+
+- There is no lint or formatter in this repository.
+- Not unit tested, as before: the swap of the files, the download, the mutex, the power request and the controls. `scripts/screenshots.ps1` clicks through the window on Windows in CI.
+
+## Audit of 2026-12-04
+
+- CI on `main`: green. Local gates could not run (no C# compiler in that session).

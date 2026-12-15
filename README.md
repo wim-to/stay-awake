@@ -4,16 +4,16 @@ A tiny Windows app that keeps your PC awake, for a set time or until you stop it
 
 ## Features
 
-- **Keep awake:** *Until stopped*, or *For a set time* with a number of hours and minutes and a live countdown
+- **Keep awake:** *Until stopped*, or *For a set time* with a number of hours and minutes (up to 999 hours and 59 minutes) and a live countdown. The window and the tray icon say when it ends, with the date when that is not today.
 - **Screen:**
   - *Keep screen on* (default): both the PC and the screen stay on
   - *Turn off after normal time-out*: the screen follows your Windows power settings, the PC stays awake
   - *Turn off now*: the screen turns off right after you press Start, the PC stays awake
 - **Start automatically when opened:** switch it on and the app starts keeping awake as soon as you open it, with the default options (until stopped, screen on). The choice is remembered (in `HKEY_CURRENT_USER\Software\Stay Awake`).
-- Tray icon (grey = idle, green = active) with Show / Start / Stop / Exit
+- Tray icon (grey = off, green = on) with Show window / Start / Stop / Exit. Pointing at it says "off", "on until stopped" or "on until" and the end.
 - **Runs once:** opening Stay Awake while it is already running shows the window of the running one instead of starting a second one with a second tray icon.
 - Your power settings aren't changed. The app only asks Windows to stay awake while it's active, and that ends when you stop it or exit.
-- **Updates itself**, like the other Windows apps (Planner, Time Tracker): 30 seconds after it starts and every 6 hours it checks the [latest release](https://github.com/wim-to/stay-awake/releases/latest). A newer version is downloaded in the background, and the window and the tray menu offer **Restart**. Restarting while the app keeps the PC awake carries on where it was: the same end time and the same screen choice. The new version waits up to 10 seconds for the old one to close, so the two never run side by side. If you don't restart, the update is installed when you exit. When the app is in a folder it can't write to, nothing is downloaded: the window and the tray menu say the version is available and offer **Download**, which opens the release page.
+- **Updates itself**, like the other Windows apps (Planner, Time Tracker): 30 seconds after it starts and every 6 hours it checks the [latest release](https://github.com/wim-to/stay-awake/releases/latest). A newer version is downloaded in the background, and the window and the tray menu offer **Restart**. Restarting while the app keeps the PC awake carries on where it was: the same end time, the same screen choice, the same set time in the Duration fields and the same "On for" time. The new version waits up to 10 seconds for the old one to close, so the two never run side by side. If you don't restart, the update is installed when you exit. When the app is in a folder it can't write to, nothing is downloaded: the window and the tray menu say the version is available and offer **Download**, which opens the release page.
 
 ## Install
 
@@ -41,7 +41,7 @@ The colours and the texts live in `Logic.cs`, the controls in `Stay Awake.cs`.
 
 ## Build
 
-No Visual Studio or SDK needed. Run `build.cmd`, which uses the C# compiler that ships with Windows (.NET Framework 4.x), to produce `Stay Awake.exe`. A local build has version 0.0.0 and never updates itself. `tests\run-tests.cmd` runs the unit tests (the update logic, and the window's texts and colours). On GitHub, every build also starts the app in light and dark mode, clicks through it and saves pictures of each step, and checks that starting it a second time leaves one copy running (`scripts\screenshots.ps1`).
+No Visual Studio or SDK needed. Run `build.cmd`, which uses the C# compiler that ships with Windows (.NET Framework 4.x), to produce `Stay Awake.exe`. A local build has version 0.0.0 and never updates itself. `tests\run-tests.cmd` runs the unit tests (the update logic, and the window's texts and colours). On GitHub, every build also starts the app in light and dark mode, clicks through it and saves pictures of each step, checks that starting it a second time leaves one copy running, and that a session handed on by "Restart" is carried on (`scripts\screenshots.ps1`).
 
 ## Making a release
 

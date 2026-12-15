@@ -341,3 +341,17 @@ for ($i = 0; $i -lt 60 -and $next.MainWindowHandle -eq 0; $i++) { Start-Sleep -M
 Expect ($next.MainWindowHandle -ne 0) "it opens once the old one is gone"
 Expect ((Count-Apps) -eq 1) "after the restart exactly one Stay Awake is running"
 Close-App $next
+
+# "Restart to update" hands the running session to the new version: a set time of 1 hour and 30
+# minutes that started half an hour ago is carried on, with the set time back in its fields.
+$started = [DateTime]::UtcNow.AddMinutes(-30)
+$ends = $started.AddMinutes(90)
+$p = Open-App 'carry on after Restart' '--restarted', '--resume', "$($ends.Ticks)", '2', "$($started.Ticks)"
+$h = $p.MainWindowHandle
+Find-Control $h 'Stop' 'a session handed on by Restart was not carried on' | Out-Null
+$said = [Acc]::Describe($h)
+if (@($said | Where-Object { $_ -like "*name='Hours'*value='1'*" }).Count -eq 0 -or @($said | Where-Object { $_ -like "*name='Minutes'*value='30'*" }).Count -eq 0) { $said | ForEach-Object { Write-Host $_ } }
+Expect (@($said | Where-Object { $_ -like "*name='Hours'*value='1'*" }).Count -gt 0) "after Restart the Hours field shows the set time again"
+Expect (@($said | Where-Object { $_ -like "*name='Minutes'*value='30'*" }).Count -gt 0) "after Restart the Minutes field shows the set time again"
+Shot $h "window-light-carried-on.png"
+Close-App $p

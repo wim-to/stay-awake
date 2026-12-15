@@ -9,11 +9,13 @@ using System.Globalization;
 namespace StayAwake
 {
     // A session that "Restart to update" hands to the new version: until when (UTC, or null for
-    // until stopped) and what the screen does.
+    // until stopped), what the screen does and since when it runs (UTC, or null when the
+    // version that handed it on did not say).
     internal sealed class ResumeState
     {
         public DateTime? EndUtc;
         public int Screen;
+        public DateTime? StartUtc;
     }
 
     internal static class AwakeLogic
@@ -62,23 +64,42 @@ namespace StayAwake
                 : "Normal power settings apply.";
         }
 
-        // The line under it while on.
-        public static string ActiveDetail(int screen, DateTime? endTime)
+        // When a set time ends, in local time: the time alone for an end later today, with the
+        // date in front for an end on another day (a set time can be up to 999 hours).
+        public static string EndText(DateTime end, DateTime now)
+        {
+            return end.ToString(end.Date == now.Date ? "t" : "g");
+        }
+
+        // The line under it while on. endTime and now are local time.
+        public static string ActiveDetail(int screen, DateTime? endTime, DateTime now)
         {
             string what = screen == ScreenOn ? "PC and screen kept on"
                 : screen == ScreenOffNow ? "PC kept awake, screen turned off"
                 : "PC kept awake, screen follows normal time-out";
-            if (endTime.HasValue) return string.Format("{0}. Until {1:t}.", what, endTime.Value);
+            if (endTime.HasValue) return what + ". Until " + EndText(endTime.Value, now) + ".";
             return what + ". Runs until you press Stop.";
         }
 
-        public static string TrayTip(bool active, DateTime? endTime)
+        // The text of the tray icon, in the window's own words (Off, On, until stopped).
+        // endTime and now are local time.
+        public static string TrayTip(bool active, DateTime? endTime, DateTime now)
         {
             string tip = active
-                ? (endTime.HasValue ? "Stay Awake: active until " + endTime.Value.ToString("t") : "Stay Awake: active (unlimited)")
-                : "Stay Awake: idle";
+                ? (endTime.HasValue ? "Stay Awake: on until " + EndText(endTime.Value, now) : "Stay Awake: on until stopped")
+                : "Stay Awake: off";
             // Windows shows at most 63 characters.
             return tip.Length > 63 ? tip.Substring(0, 63) : tip;
+        }
+
+        // What is typed in a duration field: the number, kept inside the field's range, so 90
+        // in the minutes field is 59 and not its first digit. Null (the field keeps the value
+        // it had) while the field is empty or holds something that is not a plain number.
+        public static int? TypedNumber(string text, int minimum, int maximum)
+        {
+            int v;
+            if (!OnlyDigits(text, 9) || !int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out v)) return null;
+            return Math.Max(minimum, Math.Min(maximum, v));
         }
 
         // The end of a set time is kept in UTC; the "Until ..." texts show it in local time.
@@ -88,19 +109,23 @@ namespace StayAwake
             return endUtc.Value.ToLocalTime();
         }
 
-        // "Restart to update" starts the new version with "--resume <end> <screen>": the end as
-        // UTC ticks (0 for until stopped) and the number of the screen choice.
+        // "Restart to update" starts the new version with "--resume <end> <screen> <start>": the
+        // end as UTC ticks (0 for until stopped), the number of the screen choice and the start
+        // as UTC ticks. Versions up to 2.2.2 hand on the end and the screen choice only.
         public const string ResumeSwitch = "--resume";
         public const int MaxResumeHours = 1000;
 
-        public static string ResumeArguments(DateTime? endUtc, int screen)
+        public static string ResumeArguments(DateTime? endUtc, int screen, DateTime startUtc)
         {
             long ticks = endUtc.HasValue ? endUtc.Value.Ticks : 0;
-            return ResumeSwitch + " " + ticks.ToString(CultureInfo.InvariantCulture) + " " + screen.ToString(CultureInfo.InvariantCulture);
+            return ResumeSwitch + " " + ticks.ToString(CultureInfo.InvariantCulture) + " " + screen.ToString(CultureInfo.InvariantCulture)
+                + " " + startUtc.Ticks.ToString(CultureInfo.InvariantCulture);
         }
 
-        // Reads those arguments again. Null (start as Off) unless both are plain numbers, the
-        // screen choice exists and the end is in the future and at most 1000 hours away.
+        // Reads those arguments again. Null (start as Off) unless the end and the screen choice
+        // are plain numbers, the screen choice exists and the end is in the future and at most
+        // 1000 hours away. The start is optional: one that is missing, not a plain number or in
+        // the future is left out, and the session is carried on all the same.
         public static ResumeState ParseResume(string[] args, DateTime nowUtc)
         {
             if (args == null) return null;
@@ -113,10 +138,25 @@ namespace StayAwake
             int screen = mode[0] - '0';
             if (screen >= ScreenChoices.Length) return null;
             var state = new ResumeState { Screen = screen };
-            if (ticks == 0) return state;
-            if (ticks <= nowUtc.Ticks || ticks > nowUtc.AddHours(MaxResumeHours).Ticks) return null;
-            state.EndUtc = new DateTime(ticks, DateTimeKind.Utc);
+            if (ticks != 0)
+            {
+                if (ticks <= nowUtc.Ticks || ticks > nowUtc.AddHours(MaxResumeHours).Ticks) return null;
+                state.EndUtc = new DateTime(ticks, DateTimeKind.Utc);
+            }
+            long startTicks;
+            if (at + 3 < args.Length && OnlyDigits(args[at + 3], 19)
+                && long.TryParse(args[at + 3], NumberStyles.None, CultureInfo.InvariantCulture, out startTicks)
+                && startTicks > 0 && startTicks <= nowUtc.Ticks)
+                state.StartUtc = new DateTime(startTicks, DateTimeKind.Utc);
             return state;
+        }
+
+        // The set time of a session that runs from start to end, in whole minutes: what the
+        // Duration fields show after "Restart to update".
+        public static TimeSpan SetTime(DateTime startUtc, DateTime endUtc)
+        {
+            double minutes = Math.Round((endUtc - startUtc).TotalMinutes);
+            return minutes <= 0 ? TimeSpan.Zero : TimeSpan.FromMinutes(minutes);
         }
 
         // "Restart to update" always starts the new version with "--restarted", followed by the
@@ -125,9 +165,9 @@ namespace StayAwake
         public const string RestartedSwitch = "--restarted";
         public const int RestartWaitMs = 10 * 1000;
 
-        public static string RestartArguments(bool active, DateTime? endUtc, int screen)
+        public static string RestartArguments(bool active, DateTime? endUtc, int screen, DateTime startUtc)
         {
-            return active ? RestartedSwitch + " " + ResumeArguments(endUtc, screen) : RestartedSwitch;
+            return active ? RestartedSwitch + " " + ResumeArguments(endUtc, screen, startUtc) : RestartedSwitch;
         }
 
         // Only one Stay Awake runs at a time. How long a copy that has just started waits for
