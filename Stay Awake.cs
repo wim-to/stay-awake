@@ -710,10 +710,12 @@ namespace StayAwake
             box.LostFocus += delegate { Commit(); Invalidate(); };
             box.TextChanged += delegate
             {
-                int v;
-                if (int.TryParse(box.Text, out v) && v >= Minimum && v <= Maximum && v != value)
+                // A number above the range counts as the highest (90 minutes is 59, not 9); the
+                // field shows that when it is left.
+                int? typed = AwakeLogic.TypedNumber(box.Text, Minimum, Maximum);
+                if (typed.HasValue && typed.Value != value)
                 {
-                    value = v;
+                    value = typed.Value;
                     if (ValueChanged != null) ValueChanged(this, EventArgs.Empty);
                 }
             };
@@ -985,7 +987,7 @@ namespace StayAwake
                 if (item is ToolStripMenuItem) item.Padding = new Padding(S(8), S(5), S(24), S(5));
             menu.HandleCreated += delegate { Native.SetSmallRoundCorners(menu.Handle); };
 
-            tray = new NotifyIcon { Icon = trayIdle, Text = "Stay Awake: idle", Visible = true, ContextMenuStrip = menu };
+            tray = new NotifyIcon { Icon = trayIdle, Text = AwakeLogic.TrayTip(false, null, DateTime.Now), Visible = true, ContextMenuStrip = menu };
             tray.DoubleClick += delegate { ShowFromTray(); };
 
             Resize += delegate { if (WindowState == FormWindowState.Minimized) Hide(); };
@@ -1110,7 +1112,7 @@ namespace StayAwake
         private void RestartToUpdate()
         {
             if (!updateSaved) { updater.OpenReleasePage(); return; }
-            string arguments = AwakeLogic.RestartArguments(active, endTime, ddScreen.SelectedIndex);
+            string arguments = AwakeLogic.RestartArguments(active, endTime, ddScreen.SelectedIndex, startTime);
             if (!updater.InstallAndRestart(arguments)) return;
             reallyExit = true;
             Close();
@@ -1170,25 +1172,35 @@ namespace StayAwake
                 endTime = null;
             }
 
-            BeginAwake();
+            BeginAwake(DateTime.UtcNow);
 
             if (ddScreen.SelectedIndex == AwakeLogic.ScreenOffNow) TurnScreenOff();
         }
 
         // After "Restart to update": carry on with the session the previous version was running.
-        // The screen is not turned off again; the person has just clicked Restart.
+        // The screen is not turned off again; the person has just clicked Restart. With the start
+        // handed on too, "On for ..." counts on and the Duration fields show the set time again.
         private void ResumeAwake(ResumeState resume)
         {
             ddScreen.SelectedIndex = resume.Screen;
             ddKeepAwake.SelectedIndex = resume.EndUtc.HasValue ? AwakeLogic.Timed : AwakeLogic.UntilStopped;
+            if (resume.EndUtc.HasValue && resume.StartUtc.HasValue)
+            {
+                TimeSpan set = AwakeLogic.SetTime(resume.StartUtc.Value, resume.EndUtc.Value);
+                if (set.TotalMinutes >= 1 && set.TotalHours < nudHours.Maximum + 1)
+                {
+                    nudHours.Value = (int)set.TotalHours;
+                    nudMinutes.Value = set.Minutes;
+                }
+            }
             endTime = resume.EndUtc;
-            BeginAwake();
+            BeginAwake(resume.StartUtc ?? DateTime.UtcNow);
         }
 
-        private void BeginAwake()
+        private void BeginAwake(DateTime startUtc)
         {
             active = true;
-            startTime = DateTime.UtcNow;
+            startTime = startUtc;
             ApplyExecutionState();
             tick.Start();
             UpdateUi();
@@ -1258,9 +1270,10 @@ namespace StayAwake
         private void UpdateStatusText()
         {
             DateTime? endLocal = AwakeLogic.LocalEnd(endTime);
+            DateTime nowLocal = DateTime.Now;
             string big = AwakeLogic.BigText(active, DateTime.UtcNow, startTime, endTime);
             string detail = active
-                ? AwakeLogic.ActiveDetail(ddScreen.SelectedIndex, endLocal)
+                ? AwakeLogic.ActiveDetail(ddScreen.SelectedIndex, endLocal, nowLocal)
                 : AwakeLogic.IdleDetail(ddKeepAwake.SelectedIndex, nudHours.Value, nudMinutes.Value);
 
             // A very long time ("On for 100:00:00") gets the next smaller size instead of being cut off.
@@ -1273,7 +1286,7 @@ namespace StayAwake
                 Relayout();
             }
 
-            tray.Text = AwakeLogic.TrayTip(active, endLocal);
+            tray.Text = AwakeLogic.TrayTip(active, endLocal, nowLocal);
         }
 
         private void TurnScreenOff()

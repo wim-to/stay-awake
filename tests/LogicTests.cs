@@ -55,15 +55,36 @@ namespace StayAwake.Tests
             Check(AwakeLogic.IdleDetail(AwakeLogic.Timed, 0, 5) == "Normal power settings apply.", "a valid set time shows the normal text");
             Check(AwakeLogic.IdleDetail(AwakeLogic.UntilStopped, 0, 0) == "Normal power settings apply.", "until stopped shows the normal text");
 
-            Check(AwakeLogic.ActiveDetail(AwakeLogic.ScreenOn, noEnd) == "PC and screen kept on. Runs until you press Stop.", "screen on, until stopped");
-            Check(AwakeLogic.ActiveDetail(AwakeLogic.ScreenOffNow, noEnd).StartsWith("PC kept awake, screen turned off."), "screen turned off");
-            Check(AwakeLogic.ActiveDetail(AwakeLogic.ScreenTimeout, noEnd).StartsWith("PC kept awake, screen follows normal time-out."), "screen follows the time-out");
-            Check(AwakeLogic.ActiveDetail(AwakeLogic.ScreenOn, end) == "PC and screen kept on. Until " + end.Value.ToString("t") + ".", "a set time says until when");
+            Check(AwakeLogic.ActiveDetail(AwakeLogic.ScreenOn, noEnd, now) == "PC and screen kept on. Runs until you press Stop.", "screen on, until stopped");
+            Check(AwakeLogic.ActiveDetail(AwakeLogic.ScreenOffNow, noEnd, now).StartsWith("PC kept awake, screen turned off."), "screen turned off");
+            Check(AwakeLogic.ActiveDetail(AwakeLogic.ScreenTimeout, noEnd, now).StartsWith("PC kept awake, screen follows normal time-out."), "screen follows the time-out");
+            Check(AwakeLogic.ActiveDetail(AwakeLogic.ScreenOn, end, now) == "PC and screen kept on. Until " + end.Value.ToString("t") + ".", "a set time says until when");
 
-            Check(AwakeLogic.TrayTip(false, noEnd) == "Stay Awake: idle", "tray text while off");
-            Check(AwakeLogic.TrayTip(true, noEnd) == "Stay Awake: active (unlimited)", "tray text until stopped");
-            Check(AwakeLogic.TrayTip(true, end) == "Stay Awake: active until " + end.Value.ToString("t"), "tray text for a set time");
-            Check(AwakeLogic.TrayTip(true, end).Length <= 63, "tray text fits what Windows allows");
+            // The tray icon uses the window's words: Off, On, until stopped
+            Check(AwakeLogic.TrayTip(false, noEnd, now) == "Stay Awake: off", "tray text while off");
+            Check(AwakeLogic.TrayTip(true, noEnd, now) == "Stay Awake: on until stopped", "tray text until stopped");
+            Check(AwakeLogic.TrayTip(true, end, now) == "Stay Awake: on until " + end.Value.ToString("t"), "tray text for a set time");
+            Check(AwakeLogic.TrayTip(true, end, now).Length <= 63, "tray text fits what Windows allows");
+
+            // A set time that ends on another day says which day
+            DateTime? endTomorrow = new DateTime(2026, 1, 3, 15, 0, 0);
+            DateTime? endAfterMidnight = new DateTime(2026, 1, 3, 0, 10, 0);
+            Check(AwakeLogic.EndText(end.Value, now) == end.Value.ToString("t"), "an end later today shows the time only");
+            Check(AwakeLogic.EndText(endTomorrow.Value, now) == endTomorrow.Value.ToString("g"), "an end on another day shows the date and the time");
+            Check(AwakeLogic.EndText(endTomorrow.Value, now) != AwakeLogic.EndText(new DateTime(2026, 1, 2, 15, 0, 0), now), "3 PM tomorrow does not read as 3 PM today");
+            Check(AwakeLogic.EndText(endAfterMidnight.Value, new DateTime(2026, 1, 2, 23, 50, 0)) == endAfterMidnight.Value.ToString("g"), "an end just after midnight shows the date");
+            Check(AwakeLogic.ActiveDetail(AwakeLogic.ScreenOn, endTomorrow, now) == "PC and screen kept on. Until " + endTomorrow.Value.ToString("g") + ".", "the window says the day of an end on another day");
+            Check(AwakeLogic.TrayTip(true, endTomorrow, now) == "Stay Awake: on until " + endTomorrow.Value.ToString("g"), "the tray text says the day of an end on another day");
+            Check(AwakeLogic.TrayTip(true, endTomorrow, now).Length <= 63, "tray text with a date fits what Windows allows");
+
+            // What is typed in a duration field
+            Check(AwakeLogic.TypedNumber("5", 0, 59) == 5 && AwakeLogic.TypedNumber("59", 0, 59) == 59 && AwakeLogic.TypedNumber("0", 0, 59) == 0, "a number inside the range is taken as typed");
+            Check(AwakeLogic.TypedNumber("90", 0, 59) == 59 && AwakeLogic.TypedNumber("600", 0, 59) == 59, "more minutes than fit become 59, not the first digit");
+            Check(AwakeLogic.TypedNumber("999", 0, 999) == 999, "999 hours is the most");
+            Check(AwakeLogic.TypedNumber("3", 5, 9) == 5, "a number below the range becomes the lowest");
+            Check(!AwakeLogic.TypedNumber("", 0, 59).HasValue && !AwakeLogic.TypedNumber(null, 0, 59).HasValue, "an empty field keeps the value it had");
+            Check(!AwakeLogic.TypedNumber("-5", 0, 59).HasValue && !AwakeLogic.TypedNumber("1e2", 0, 59).HasValue && !AwakeLogic.TypedNumber(" 7", 0, 59).HasValue
+                && !AwakeLogic.TypedNumber("abc", 0, 59).HasValue && !AwakeLogic.TypedNumber("99999999999999999999", 0, 59).HasValue, "pasted text that is not a plain number keeps the value it had");
 
             // The end is kept in UTC and shown in local time
             var endUtc = new DateTime(2026, 3, 29, 0, 30, 0, DateTimeKind.Utc);
@@ -74,10 +95,24 @@ namespace StayAwake.Tests
             // "Restart to update" hands the running session to the new version
             var nowUtc = new DateTime(2026, 1, 2, 10, 0, 0, DateTimeKind.Utc);
             DateTime in2Hours = nowUtc.AddHours(2);
-            Check(AwakeLogic.ResumeArguments(null, AwakeLogic.ScreenOn) == "--resume 0 2", "until stopped is handed on as --resume 0 and the screen choice");
-            Check(AwakeLogic.ResumeArguments(in2Hours, AwakeLogic.ScreenTimeout) == "--resume " + in2Hours.Ticks + " 0", "a set time is handed on as its end");
-            ResumeState resumed = AwakeLogic.ParseResume(AwakeLogic.ResumeArguments(in2Hours, AwakeLogic.ScreenOffNow).Split(' '), nowUtc);
+            DateTime hourAgo = nowUtc.AddHours(-1);
+            Check(AwakeLogic.ResumeArguments(null, AwakeLogic.ScreenOn, hourAgo) == "--resume 0 2 " + hourAgo.Ticks, "until stopped is handed on as --resume 0, the screen choice and the start");
+            Check(AwakeLogic.ResumeArguments(in2Hours, AwakeLogic.ScreenTimeout, hourAgo) == "--resume " + in2Hours.Ticks + " 0 " + hourAgo.Ticks, "a set time is handed on as its end, the screen choice and the start");
+            ResumeState resumed = AwakeLogic.ParseResume(AwakeLogic.ResumeArguments(in2Hours, AwakeLogic.ScreenOffNow, hourAgo).Split(' '), nowUtc);
             Check(resumed != null && resumed.EndUtc == in2Hours && resumed.EndUtc.Value.Kind == DateTimeKind.Utc && resumed.Screen == AwakeLogic.ScreenOffNow, "the new version reads the end and the screen choice back");
+            Check(resumed != null && resumed.StartUtc == hourAgo && resumed.StartUtc.Value.Kind == DateTimeKind.Utc, "the new version reads the start back, so \"On for\" counts on");
+            resumed = AwakeLogic.ParseResume(new[] { "--resume", "0", "2", nowUtc.Ticks.ToString() }, nowUtc);
+            Check(resumed != null && resumed.StartUtc == nowUtc, "a start of this very moment is accepted");
+            resumed = AwakeLogic.ParseResume(new[] { "--resume", in2Hours.Ticks.ToString(), "1" }, nowUtc);
+            Check(resumed != null && resumed.EndUtc == in2Hours && !resumed.StartUtc.HasValue, "a session handed on by an older version, without a start, is still carried on");
+            foreach (string badStart in new[] { nowUtc.AddSeconds(1).Ticks.ToString(), "0", "-1", "soon", "", "9223372036854775807", "99999999999999999999", "--other" })
+            {
+                resumed = AwakeLogic.ParseResume(new[] { "--resume", in2Hours.Ticks.ToString(), "1", badStart }, nowUtc);
+                Check(resumed != null && resumed.EndUtc == in2Hours && resumed.Screen == AwakeLogic.ScreenOffNow && !resumed.StartUtc.HasValue, "a start that makes no sense (" + badStart + ") is left out and the session is carried on");
+            }
+            Check(AwakeLogic.SetTime(hourAgo, in2Hours) == TimeSpan.FromHours(3), "the set time is the time from start to end");
+            Check(AwakeLogic.SetTime(nowUtc.AddMilliseconds(3), nowUtc.AddMinutes(90)) == TimeSpan.FromMinutes(90), "the set time is in whole minutes");
+            Check(AwakeLogic.SetTime(in2Hours, hourAgo) == TimeSpan.Zero, "an end before the start gives no set time");
             resumed = AwakeLogic.ParseResume(new[] { "--resume", "0", "2" }, nowUtc);
             Check(resumed != null && !resumed.EndUtc.HasValue && resumed.Screen == AwakeLogic.ScreenOn, "the new version reads until stopped back");
             resumed = AwakeLogic.ParseResume(new[] { "--resume", nowUtc.AddHours(1000).Ticks.ToString(), "0" }, nowUtc);
@@ -102,17 +137,17 @@ namespace StayAwake.Tests
                 && AwakeLogic.ParseResume(new[] { "--resume", good, "on" }, nowUtc) == null, "a screen choice that does not exist is ignored");
 
             // Only one Stay Awake runs at a time; after "Restart to update" the new one waits for the old one
-            Check(AwakeLogic.RestartArguments(false, null, AwakeLogic.ScreenOn) == "--restarted", "a restart while off is handed on as --restarted");
-            Check(AwakeLogic.RestartArguments(false, in2Hours, AwakeLogic.ScreenOn) == "--restarted", "a restart while off hands on no session");
-            Check(AwakeLogic.RestartArguments(true, null, AwakeLogic.ScreenOn) == "--restarted --resume 0 2", "a restart while on until stopped hands on the session");
-            Check(AwakeLogic.RestartArguments(true, in2Hours, AwakeLogic.ScreenTimeout) == "--restarted --resume " + in2Hours.Ticks + " 0", "a restart during a set time hands on its end");
-            resumed = AwakeLogic.ParseResume(AwakeLogic.RestartArguments(true, in2Hours, AwakeLogic.ScreenOffNow).Split(' '), nowUtc);
-            Check(resumed != null && resumed.EndUtc == in2Hours && resumed.Screen == AwakeLogic.ScreenOffNow, "the new version reads the session back after --restarted");
-            Check(AwakeLogic.ParseResume(AwakeLogic.RestartArguments(false, null, AwakeLogic.ScreenOn).Split(' '), nowUtc) == null, "after a restart while off the app starts as Off");
+            Check(AwakeLogic.RestartArguments(false, null, AwakeLogic.ScreenOn, hourAgo) == "--restarted", "a restart while off is handed on as --restarted");
+            Check(AwakeLogic.RestartArguments(false, in2Hours, AwakeLogic.ScreenOn, hourAgo) == "--restarted", "a restart while off hands on no session");
+            Check(AwakeLogic.RestartArguments(true, null, AwakeLogic.ScreenOn, hourAgo) == "--restarted --resume 0 2 " + hourAgo.Ticks, "a restart while on until stopped hands on the session");
+            Check(AwakeLogic.RestartArguments(true, in2Hours, AwakeLogic.ScreenTimeout, hourAgo) == "--restarted --resume " + in2Hours.Ticks + " 0 " + hourAgo.Ticks, "a restart during a set time hands on its end");
+            resumed = AwakeLogic.ParseResume(AwakeLogic.RestartArguments(true, in2Hours, AwakeLogic.ScreenOffNow, hourAgo).Split(' '), nowUtc);
+            Check(resumed != null && resumed.EndUtc == in2Hours && resumed.Screen == AwakeLogic.ScreenOffNow && resumed.StartUtc == hourAgo, "the new version reads the session back after --restarted");
+            Check(AwakeLogic.ParseResume(AwakeLogic.RestartArguments(false, null, AwakeLogic.ScreenOn, hourAgo).Split(' '), nowUtc) == null, "after a restart while off the app starts as Off");
             Check(AwakeLogic.InstanceWaitMs(new string[0]) == 0 && AwakeLogic.InstanceWaitMs(null) == 0, "a copy started by a person does not wait for the running one");
             Check(AwakeLogic.InstanceWaitMs(new[] { "--show-update-notice", "1.5.0" }) == 0 && AwakeLogic.InstanceWaitMs(new[] { "restarted" }) == 0, "other arguments do not make it wait");
-            Check(AwakeLogic.InstanceWaitMs(AwakeLogic.RestartArguments(false, null, AwakeLogic.ScreenOn).Split(' ')) == 10000, "after a restart while off the new copy waits up to 10 seconds");
-            Check(AwakeLogic.InstanceWaitMs(AwakeLogic.RestartArguments(true, in2Hours, AwakeLogic.ScreenOn).Split(' ')) == 10000, "after a restart while on the new copy waits up to 10 seconds");
+            Check(AwakeLogic.InstanceWaitMs(AwakeLogic.RestartArguments(false, null, AwakeLogic.ScreenOn, hourAgo).Split(' ')) == 10000, "after a restart while off the new copy waits up to 10 seconds");
+            Check(AwakeLogic.InstanceWaitMs(AwakeLogic.RestartArguments(true, in2Hours, AwakeLogic.ScreenOn, hourAgo).Split(' ')) == 10000, "after a restart while on the new copy waits up to 10 seconds");
             Check(AwakeLogic.InstanceWaitMs(new[] { "--resume", "0", "2" }) == 10000, "a copy that only gets --resume waits too");
 
             // The update notice: saved next to the app, or only on the release page
@@ -125,7 +160,8 @@ namespace StayAwake.Tests
             Check(!AwakeLogic.UpdateBalloon("1.5.0", false).Contains("install") && AwakeLogic.UpdateBalloon("1.5.0", false).Contains("Download version 1.5.0"), "the tray message for an update that could not be saved does not promise an install");
 
             Check(AwakeLogic.VersionText(new Version(1, 4, 0, 0)) == "Version 1.4.0", "the version caption has three numbers");
-            foreach (string text in new[] { AwakeLogic.IdleDetail(0, 0, 0), AwakeLogic.IdleDetail(1, 0, 0), AwakeLogic.ActiveDetail(0, noEnd), AwakeLogic.ActiveDetail(1, end), AwakeLogic.ActiveDetail(2, noEnd) })
+            foreach (string text in new[] { AwakeLogic.IdleDetail(0, 0, 0), AwakeLogic.IdleDetail(1, 0, 0), AwakeLogic.ActiveDetail(0, noEnd, now), AwakeLogic.ActiveDetail(1, end, now), AwakeLogic.ActiveDetail(2, noEnd, now),
+                AwakeLogic.TrayTip(false, noEnd, now), AwakeLogic.TrayTip(true, noEnd, now), AwakeLogic.TrayTip(true, end, now) })
                 Check(text.IndexOf('\u2014') < 0 && text.IndexOf('\u2013') < 0, "no long dashes in: " + text);
 
             // Up and Down in a dropdown
