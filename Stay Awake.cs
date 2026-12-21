@@ -702,7 +702,7 @@ namespace StayAwake
 
         public static bool On
         {
-            get { return SignInLogic.IsOn(Read(RunKey) as string, Read(ApprovedKey) as byte[]); }
+            get { return SignInLogic.IsOn(Read(RunKey) as string, Read(ApprovedKey) as byte[], Application.ExecutablePath); }
             set
             {
                 try
@@ -945,7 +945,6 @@ namespace StayAwake
         private bool updateSaved;
         private bool reallyExit;
         private bool showUpdate;
-        private bool layoutPending;
         private bool startHidden;
         private bool readingSignIn;
 
@@ -1085,8 +1084,7 @@ namespace StayAwake
         private void Relayout()
         {
             // A minimized window keeps its size; the layout is done when it is shown again.
-            if (WindowState == FormWindowState.Minimized) { layoutPending = true; return; }
-            layoutPending = false;
+            if (WindowState == FormWindowState.Minimized) return;
             Func<float, int> S = Theme.S;
             SuspendLayout();
             int y = S(12);
@@ -1153,6 +1151,21 @@ namespace StayAwake
             ClientSize = new Size(cardW + 2 * pad, y);
             if (grows) Top = AwakeLogic.TopThatFits(Top, Height, screen.Top, screen.Bottom);
             ResumeLayout(false);
+        }
+
+        // The first layout is made before Windows has chosen the screen, and screens can change while
+        // the window is hidden: fit it to the screen it is on now.
+        private void FitScreen()
+        {
+            Relayout();
+            Rectangle screen = Screen.FromControl(this).WorkingArea;
+            Top = AwakeLogic.TopThatFits(Top, Height, screen.Top, screen.Bottom);
+        }
+
+        protected override void OnLoad(EventArgs e)
+        {
+            base.OnLoad(e);
+            FitScreen();
         }
 
         // A switch at the right of its card. It has 4 px around it for the focus ring.
@@ -1427,7 +1440,7 @@ namespace StayAwake
         {
             Show();
             WindowState = FormWindowState.Normal;
-            if (layoutPending) Relayout();
+            FitScreen();
             Activate();
         }
 

@@ -169,10 +169,13 @@ namespace StayAwake.Tests
             Check(SignInLogic.Command(exe) == "\"" + exe + "\" --tray", "the startup entry has the path in quotes, so a space in it does no harm");
             Check(SignInLogic.ExePath(SignInLogic.Command(exe)) == exe, "the path is read back from the startup entry");
             Check(SignInLogic.ExePath(null) == null && SignInLogic.ExePath("") == null && SignInLogic.ExePath("C:\\app.exe") == null && SignInLogic.ExePath("\"C:\\app.exe") == null && SignInLogic.ExePath("\"\"") == null, "an entry that this app did not write has no path");
-            Check(SignInLogic.IsOn(SignInLogic.Command(exe), null), "an entry that Windows says nothing about is on");
-            Check(!SignInLogic.IsOn(null, null) && !SignInLogic.IsOn("", new byte[] { 2, 0, 0 }), "no entry is off");
-            Check(SignInLogic.IsOn(SignInLogic.Command(exe), new byte[] { 2, 0, 0, 0 }) && SignInLogic.IsOn(SignInLogic.Command(exe), new byte[] { 6, 0, 0, 0 }) && SignInLogic.IsOn(SignInLogic.Command(exe), new byte[0]), "an entry that is allowed in Windows Settings is on");
-            Check(!SignInLogic.IsOn(SignInLogic.Command(exe), new byte[] { 3, 0, 0, 0 }) && !SignInLogic.IsOn(SignInLogic.Command(exe), new byte[] { 7, 0, 0, 0 }), "an entry that is turned off in Windows Settings or Task Manager is off");
+            Check(SignInLogic.IsOn(SignInLogic.Command(exe), null, exe), "an entry that Windows says nothing about is on");
+            Check(!SignInLogic.IsOn(null, null, exe) && !SignInLogic.IsOn("", new byte[] { 2, 0, 0 }, exe), "no entry is off");
+            Check(SignInLogic.IsOn(SignInLogic.Command(exe), new byte[] { 2, 0, 0, 0 }, exe) && SignInLogic.IsOn(SignInLogic.Command(exe), new byte[] { 6, 0, 0, 0 }, exe) && SignInLogic.IsOn(SignInLogic.Command(exe), new byte[0], exe), "an entry that is allowed in Windows Settings is on");
+            Check(!SignInLogic.IsOn(SignInLogic.Command(exe), new byte[] { 3, 0, 0, 0 }, exe) && !SignInLogic.IsOn(SignInLogic.Command(exe), new byte[] { 7, 0, 0, 0 }, exe), "an entry that is turned off in Windows Settings or Task Manager is off");
+
+            Check(SignInLogic.IsOn(SignInLogic.Command(exe.ToLowerInvariant()), null, exe), "Windows paths are the same in capitals and small letters");
+            Check(!SignInLogic.IsOn(SignInLogic.Command(@"C:\Users\Jo Doe\Downloads\Stay-Awake.exe"), null, exe), "an entry for a copy in another folder does not show as on");
 
             // Small screens: lower setting cards when the window would not fit
             Check(AwakeLogic.CardHeight(600, 1000, 64, 48) == 64 && AwakeLogic.CardHeight(1000, 1000, 64, 48) == 64, "a window that fits keeps its normal cards");

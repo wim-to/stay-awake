@@ -269,10 +269,11 @@ namespace StayAwake
         }
 
         // approved: what Windows remembers about the entry (the StartupApproved key). An odd first
-        // byte means that it was turned off in Settings > Apps > Startup or in Task Manager.
-        public static bool IsOn(string command, byte[] approved)
+        // byte means that it was turned off in Settings > Apps > Startup or in Task Manager. An
+        // entry for a copy of the app in another folder is not this app's.
+        public static bool IsOn(string command, byte[] approved, string exePath)
         {
-            if (string.IsNullOrEmpty(command)) return false;
+            if (!string.Equals(ExePath(command), exePath, StringComparison.OrdinalIgnoreCase) || exePath == null) return false;
             return approved == null || approved.Length == 0 || (approved[0] & 1) == 0;
         }
     }

@@ -55,6 +55,6 @@ See `docs/audit/findings.md`, "Verified sound". In short: the download check (HT
 | Gate | Baseline (main) | Final (this branch) |
 | --- | --- | --- |
 | Update logic tests | 26 passed | 26 passed |
-| Window logic tests | 184 passed | 229 passed |
+| Window logic tests | 184 passed | 231 passed |
 | Whole app compiles (C# 5) | yes | yes |
 | Build, tests and click-through on Windows | green (CI) | CI on the pull request |
