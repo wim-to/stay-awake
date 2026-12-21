@@ -17,6 +17,13 @@ public static class Win {
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int how);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, IntPtr e);
+  // The contrast theme switch of Windows, only as a flag: the colours stay as they are.
+  [StructLayout(LayoutKind.Sequential)] struct HIGHCONTRAST { public int Size, Flags; public IntPtr Scheme; }
+  [DllImport("user32.dll", EntryPoint = "SystemParametersInfoW", SetLastError = true)] static extern bool Spi(uint action, int size, ref HIGHCONTRAST hc, uint how);
+  public static bool SetHighContrast(bool on) {
+    HIGHCONTRAST hc = new HIGHCONTRAST(); hc.Size = Marshal.SizeOf(typeof(HIGHCONTRAST)); hc.Flags = on ? 1 : 0;
+    return Spi(0x43, hc.Size, ref hc, 0);
+  }
   public static void Click(int x, int y) { SetCursorPos(x, y); mouse_event(2, 0, 0, 0, IntPtr.Zero); mouse_event(4, 0, 0, 0, IntPtr.Zero); }
   public static void RightClick(int x, int y) { SetCursorPos(x, y); mouse_event(8, 0, 0, 0, IntPtr.Zero); mouse_event(16, 0, 0, 0, IntPtr.Zero); }
 }
@@ -306,12 +313,72 @@ Send-Keys $h ' '
 Expect (Is-Checked $switch) "Space turns the switch on again"
 Close-App $p
 
+# A restart to update is not opening the app: while Off it stays Off, also with the switch on.
+$p = Open-App 'restart while Off' '--restarted'
+Start-Sleep -Seconds 1
+Find-Control $p.MainWindowHandle 'Start' 'a restart to update turned keeping awake on by itself' | Out-Null
+Close-App $p
+
 $p = Open-App 'start on open'
 Start-Sleep -Seconds 2
 Find-Control $p.MainWindowHandle 'Stop' 'Start automatically when opened did not start keeping awake' | Out-Null
 Shot $p.MainWindowHandle "window-light-start-on-open.png"
 Close-App $p
 Set-ItemProperty -Path $settings -Name StartOnOpen -Value 0 -Type DWord
+
+# "Open when you sign in": the switch writes the entry in Windows' list of startup apps, and what
+# Windows Settings says about that entry wins.
+$run = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$approved = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run'
+function Run-Entry { return (Get-ItemProperty -Path $run -ErrorAction SilentlyContinue).'Stay Awake' }
+$p = Open-App 'sign-in switch'
+$h = $p.MainWindowHandle
+$switch = Find-Control $h 'Open when you sign in' 'sign-in switch'
+Expect (-not (Is-Checked $switch)) "Open when you sign in is off at first"
+Click-Control $h $switch
+Expect (Is-Checked $switch) "a click turns Open when you sign in on"
+Expect ((Run-Entry) -eq "`"$Exe`" --tray") "Windows opens the app in the tray at sign-in"
+Close-App $p
+if (-not (Test-Path $approved)) { New-Item -Path $approved -Force | Out-Null }
+Set-ItemProperty -Path $approved -Name 'Stay Awake' -Value ([byte[]](3,0,0,0,0,0,0,0,0,0,0,0)) -Type Binary
+$p = Open-App 'turned off in Windows Settings'
+$h = $p.MainWindowHandle
+$switch = Find-Control $h 'Open when you sign in' 'sign-in switch'
+Expect (-not (Is-Checked $switch)) "the switch is off when the app is turned off in Windows Settings"
+Expect ($null -ne (Run-Entry)) "looking at the switch does not change the entry"
+Click-Control $h $switch
+Expect (Is-Checked $switch) "the switch turns it on again"
+Click-Control $h $switch
+Expect (-not (Is-Checked $switch)) "a second click turns it off"
+Expect ($null -eq (Run-Entry)) "turning it off removes the entry"
+Close-App $p
+
+# Opened at sign-in: only the tray icon. Opening the app again shows the window.
+$p = Start-Process -FilePath $Exe -ArgumentList '--tray' -PassThru
+Start-Sleep -Seconds 3
+$p.Refresh()
+Expect (-not $p.HasExited) "the app runs after it is opened in the tray"
+Expect ($p.MainWindowHandle -eq 0) "opened in the tray it shows no window"
+$second = Start-Process -FilePath $Exe -PassThru
+Expect ($second.WaitForExit(15000)) "a second copy ends by itself while the first one is in the tray"
+for ($i = 0; $i -lt 40 -and $p.MainWindowHandle -eq 0; $i++) { Start-Sleep -Milliseconds 250; $p.Refresh() }
+Expect ($p.MainWindowHandle -ne 0) "opening the app again shows the window of the one in the tray"
+Shot $p.MainWindowHandle "window-light-from-tray.png"
+Close-App $p
+
+# A Windows contrast theme: the window takes the colours of the theme.
+Expect ([Win]::SetHighContrast($true)) "the contrast theme is switched on for the test"
+try {
+    $p = Open-App 'contrast theme'
+    Shot $p.MainWindowHandle "window-contrast.png"
+    $picture = New-Object System.Drawing.Bitmap (Join-Path $OutDir 'window-contrast.png')
+    # A point in the margin at the left, halfway down: the background of the window.
+    $margin = $picture.GetPixel(12, [int]($picture.Height / 2)).ToArgb()
+    $picture.Dispose()
+    Expect ($margin -eq [System.Drawing.SystemColors]::Window.ToArgb()) "with a contrast theme the window has the theme's background"
+    Close-App $p
+}
+finally { [Win]::SetHighContrast($false) | Out-Null }
 
 # Only one Stay Awake runs at a time. Starting it again while it sits in the tray brings the
 # window of the running one back, and the second copy ends by itself.

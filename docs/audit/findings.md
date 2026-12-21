@@ -1,6 +1,6 @@
 # Findings (stay-awake)
 
-Audits of 2026-12-04 and 2026-12-15. No Critical or High findings. The updater verifies what it claims to (HTTPS, fixed repository, SHA-256, re-check before install).
+Audits of 2026-12-04, 2026-12-15 and 2026-12-21. Line numbers in the older entries are from the audit that wrote them. No Critical or High findings. The updater verifies what it claims to (HTTPS, fixed repository, SHA-256, re-check before install).
 
 | id | area | title | severity | evidence | status | where |
 |---|---|---|---|---|---|---|
@@ -12,6 +12,13 @@ Audits of 2026-12-04 and 2026-12-15. No Critical or High findings. The updater v
 | B-1 | functional | Typing more than 59 in the Minutes field keeps only the first digit: "90" starts a 9 minute session | Medium | CONFIRMED (failing test first) | FIXED 2026-12-15 | Stay Awake.cs:711-721, Logic.cs:98 |
 | U-1 | wording | The tray icon names the same states differently from the window: "idle", "active", "(unlimited)" against "Off", "On", "Until stopped" | Low | CONFIRMED | FIXED 2026-12-15 | Logic.cs:86-93 |
 | R-1 | functional | Copies of version 2.2.1 or older cannot update themselves since the repository moved to wim-to: they only accept downloads from the old address | Medium | CONFIRMED in the code of v2.2.1; what GitHub answers at the old address was not seen | OPEN (cannot be fixed in a new version; needs one manual download) | `git show b8f62cc:Updater.cs`, lines 35 and 85 |
+| B-2 | functional | Restarting to update while Off turned keeping awake on by itself when "Start automatically when opened" was on (the same after a set time that ended during the restart) | Medium | CONFIRMED (reproduced in the running app, failing test first) | FIXED 2026-12-21 | Logic.cs `StartsWhenOpened` |
+| B-3 | functional | "Turn off now": pressing Stop within 0.7 seconds after Start still turned the screen off | Low | CONFIRMED (code) | FIXED 2026-12-21 | Stay Awake.cs `TurnScreenOff` |
+| V-1 | accessibility | Windows contrast themes were ignored: the window kept its own light or dark colours | Medium | CONFIRMED | FIXED 2026-12-21 | Logic.cs `Palette.HighContrast` |
+| V-2 | visual | A window that grew (Duration row, update notice) could end below the bottom of a small or strongly scaled screen | Medium | CONFIRMED (reproduced on a small screen) | FIXED 2026-12-21 | Logic.cs `CardHeight`, `TopThatFits` |
+| V-3 | visual | The keyboard focus ring touched the word "Off" of a switch | Low | CONFIRMED (picture) | FIXED 2026-12-21 | Stay Awake.cs `FluentSwitch` |
+| G-1 | missing feature | No way to open the app at Windows sign-in, so "Start automatically when opened" still needed a person to open it | Medium | CONFIRMED | ADDED 2026-12-21 | Stay Awake.cs `SignInStart` |
+| G-2 | missing feature | The tray icon only reacted to a double-click; Windows 11 tray icons open with one click | Low | CONFIRMED | ADDED 2026-12-21 | Stay Awake.cs, tray |
 
 ## B-1 Minutes above 59 keep the first digit (Medium, CONFIRMED, FIXED)
 The Minutes field takes three characters and a range of 0 to 59. The old `TextChanged` handler only took a number inside the range, so while typing "90" the value became 9 at the first key and the second key was ignored. The field still showed 90. Start (in the window or in the tray menu) then ran for 9 minutes, and the field jumped to 9 when it lost the focus. Fixed in `AwakeLogic.TypedNumber` (Logic.cs:98): a number above the range counts as the highest, as a standard Windows number field does, so 90 becomes 59. Text that is not a plain number still changes nothing. Tests: tests/LogicTests.cs, "What is typed in a duration field".
@@ -51,6 +58,9 @@ Up to v2.2.1 the updater asks `api.github.com/repos/wimvdon/stay-awake/releases/
 - Release page, mutex name and registry key contain no secrets; nothing sensitive is logged (`Trace.WriteLine` only).
 
 - Added 2026-12-15, checked by reading the code and by the tests: the dropdowns, the switch and the buttons have the same hover, pressed, disabled and keyboard focus states in light and dark; every text and control colour pair is tested at 4.5:1 for five accent colours; the window grows with the status text and with the Duration row; the tray text is cut at the 63 characters Windows allows; the app has one language (English) and American spelling throughout; `--resume` with a start that is missing, in the future or not a number still carries the session on.
+
+- Added 2026-12-21, sync and data: the app has no account, no sign-in and no sync, so nothing can leak or get mixed up between accounts. Everything it keeps is per Windows user (`HKCU`, a mutex per sign-in session), so two people on one PC do not see each other's settings. The only file it writes is the update next to the app, checked against its SHA-256 before it is saved and again before it replaces the app; a half-written download is never installed and is deleted at the next start. The update check sends no version, name or identifier beyond a fixed User-Agent.
+- Added 2026-12-21: the startup entry has its path in quotes, holds a fixed switch only, and is written for the current user without administrator rights. What Windows Settings or Task Manager says about it wins.
 
 ## Could not check
 Whether `File.Replace` is safe on a running exe; what GitHub answers at the old address `wimvdon/stay-awake`; behaviour under Windows logoff timing; whether "Turn off now" keeps a laptop with Modern Standby awake on battery (Windows may end such requests there). The window was not run by hand: the pictures and checks come from the Windows runner in CI.

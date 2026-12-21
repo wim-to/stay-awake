@@ -1,4 +1,4 @@
-# Scope (stay-awake, audits of 2026-12-04 and 2026-12-15)
+# Scope (stay-awake, audits of 2026-12-04, 2026-12-15 and 2026-12-21)
 
 ## In scope
 - `Stay Awake.cs` (window, tray, power request, single instance, Main), `Logic.cs`, `Updater.cs`, `Version.cs`, `build.cmd`, `make-icon.ps1`, `scripts/screenshots.ps1`, `tests/`, `.github/workflows/{build,release}.yml`, `README.md`.

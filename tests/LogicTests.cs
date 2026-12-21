@@ -137,18 +137,49 @@ namespace StayAwake.Tests
                 && AwakeLogic.ParseResume(new[] { "--resume", good, "on" }, nowUtc) == null, "a screen choice that does not exist is ignored");
 
             // Only one Stay Awake runs at a time; after "Restart to update" the new one waits for the old one
-            Check(AwakeLogic.RestartArguments(false, null, AwakeLogic.ScreenOn, hourAgo) == "--restarted", "a restart while off is handed on as --restarted");
-            Check(AwakeLogic.RestartArguments(false, in2Hours, AwakeLogic.ScreenOn, hourAgo) == "--restarted", "a restart while off hands on no session");
-            Check(AwakeLogic.RestartArguments(true, null, AwakeLogic.ScreenOn, hourAgo) == "--restarted --resume 0 2 " + hourAgo.Ticks, "a restart while on until stopped hands on the session");
-            Check(AwakeLogic.RestartArguments(true, in2Hours, AwakeLogic.ScreenTimeout, hourAgo) == "--restarted --resume " + in2Hours.Ticks + " 0 " + hourAgo.Ticks, "a restart during a set time hands on its end");
-            resumed = AwakeLogic.ParseResume(AwakeLogic.RestartArguments(true, in2Hours, AwakeLogic.ScreenOffNow, hourAgo).Split(' '), nowUtc);
+            Check(AwakeLogic.RestartArguments(false, null, AwakeLogic.ScreenOn, hourAgo, false) == "--restarted", "a restart while off is handed on as --restarted");
+            Check(AwakeLogic.RestartArguments(false, in2Hours, AwakeLogic.ScreenOn, hourAgo, false) == "--restarted", "a restart while off hands on no session");
+            Check(AwakeLogic.RestartArguments(true, null, AwakeLogic.ScreenOn, hourAgo, false) == "--restarted --resume 0 2 " + hourAgo.Ticks, "a restart while on until stopped hands on the session");
+            Check(AwakeLogic.RestartArguments(true, in2Hours, AwakeLogic.ScreenTimeout, hourAgo, false) == "--restarted --resume " + in2Hours.Ticks + " 0 " + hourAgo.Ticks, "a restart during a set time hands on its end");
+            resumed = AwakeLogic.ParseResume(AwakeLogic.RestartArguments(true, in2Hours, AwakeLogic.ScreenOffNow, hourAgo, false).Split(' '), nowUtc);
             Check(resumed != null && resumed.EndUtc == in2Hours && resumed.Screen == AwakeLogic.ScreenOffNow && resumed.StartUtc == hourAgo, "the new version reads the session back after --restarted");
-            Check(AwakeLogic.ParseResume(AwakeLogic.RestartArguments(false, null, AwakeLogic.ScreenOn, hourAgo).Split(' '), nowUtc) == null, "after a restart while off the app starts as Off");
+            Check(AwakeLogic.ParseResume(AwakeLogic.RestartArguments(false, null, AwakeLogic.ScreenOn, hourAgo, false).Split(' '), nowUtc) == null, "after a restart while off the app starts as Off");
             Check(AwakeLogic.InstanceWaitMs(new string[0]) == 0 && AwakeLogic.InstanceWaitMs(null) == 0, "a copy started by a person does not wait for the running one");
             Check(AwakeLogic.InstanceWaitMs(new[] { "--show-update-notice", "1.5.0" }) == 0 && AwakeLogic.InstanceWaitMs(new[] { "restarted" }) == 0, "other arguments do not make it wait");
-            Check(AwakeLogic.InstanceWaitMs(AwakeLogic.RestartArguments(false, null, AwakeLogic.ScreenOn, hourAgo).Split(' ')) == 10000, "after a restart while off the new copy waits up to 10 seconds");
-            Check(AwakeLogic.InstanceWaitMs(AwakeLogic.RestartArguments(true, in2Hours, AwakeLogic.ScreenOn, hourAgo).Split(' ')) == 10000, "after a restart while on the new copy waits up to 10 seconds");
+            Check(AwakeLogic.InstanceWaitMs(AwakeLogic.RestartArguments(false, null, AwakeLogic.ScreenOn, hourAgo, false).Split(' ')) == 10000, "after a restart while off the new copy waits up to 10 seconds");
+            Check(AwakeLogic.InstanceWaitMs(AwakeLogic.RestartArguments(true, in2Hours, AwakeLogic.ScreenOn, hourAgo, false).Split(' ')) == 10000, "after a restart while on the new copy waits up to 10 seconds");
             Check(AwakeLogic.InstanceWaitMs(new[] { "--resume", "0", "2" }) == 10000, "a copy that only gets --resume waits too");
+
+            // "Start automatically when opened" is for a person or Windows opening the app, not for a restart
+            Check(AwakeLogic.StartsWhenOpened(true, new string[0]) && AwakeLogic.StartsWhenOpened(true, null) && AwakeLogic.StartsWhenOpened(true, new[] { "--tray" }), "with the setting on, opening the app starts keeping awake");
+            Check(!AwakeLogic.StartsWhenOpened(false, new string[0]), "with the setting off, opening the app stays Off");
+            Check(!AwakeLogic.StartsWhenOpened(true, AwakeLogic.RestartArguments(false, null, AwakeLogic.ScreenOn, hourAgo, false).Split(' ')), "a restart to update while Off stays Off, also with the setting on");
+            Check(!AwakeLogic.StartsWhenOpened(true, new[] { "--restarted", "--resume", nowUtc.AddSeconds(-1).Ticks.ToString(), "2" }), "a set time that ended during the restart does not start again without an end");
+
+            // Opened by Windows at sign-in: only the tray icon
+            Check(AwakeLogic.StartsInTray(new[] { "--tray" }) && !AwakeLogic.StartsInTray(new string[0]) && !AwakeLogic.StartsInTray(null) && !AwakeLogic.StartsInTray(new[] { "tray" }), "--tray opens the app without its window");
+            Check(AwakeLogic.InstanceWaitMs(new[] { "--tray" }) == 0, "a copy opened at sign-in does not wait for a running one");
+            string hiddenRestart = AwakeLogic.RestartArguments(true, in2Hours, AwakeLogic.ScreenOffNow, hourAgo, true);
+            Check(AwakeLogic.StartsInTray(hiddenRestart.Split(' ')) && AwakeLogic.InstanceWaitMs(hiddenRestart.Split(' ')) == 10000, "a restart from the tray stays in the tray");
+            resumed = AwakeLogic.ParseResume(hiddenRestart.Split(' '), nowUtc);
+            Check(resumed != null && resumed.EndUtc == in2Hours && resumed.StartUtc == hourAgo, "a restart from the tray hands on the session as well");
+
+            // The entry in Windows' list of startup apps
+            string exe = @"C:\Users\Jo Doe\Programs\Stay Awake.exe";
+            Check(SignInLogic.Command(exe) == "\"" + exe + "\" --tray", "the startup entry has the path in quotes, so a space in it does no harm");
+            Check(SignInLogic.ExePath(SignInLogic.Command(exe)) == exe, "the path is read back from the startup entry");
+            Check(SignInLogic.ExePath(null) == null && SignInLogic.ExePath("") == null && SignInLogic.ExePath("C:\\app.exe") == null && SignInLogic.ExePath("\"C:\\app.exe") == null && SignInLogic.ExePath("\"\"") == null, "an entry that this app did not write has no path");
+            Check(SignInLogic.IsOn(SignInLogic.Command(exe), null), "an entry that Windows says nothing about is on");
+            Check(!SignInLogic.IsOn(null, null) && !SignInLogic.IsOn("", new byte[] { 2, 0, 0 }), "no entry is off");
+            Check(SignInLogic.IsOn(SignInLogic.Command(exe), new byte[] { 2, 0, 0, 0 }) && SignInLogic.IsOn(SignInLogic.Command(exe), new byte[] { 6, 0, 0, 0 }) && SignInLogic.IsOn(SignInLogic.Command(exe), new byte[0]), "an entry that is allowed in Windows Settings is on");
+            Check(!SignInLogic.IsOn(SignInLogic.Command(exe), new byte[] { 3, 0, 0, 0 }) && !SignInLogic.IsOn(SignInLogic.Command(exe), new byte[] { 7, 0, 0, 0 }), "an entry that is turned off in Windows Settings or Task Manager is off");
+
+            // Small screens: lower setting cards when the window would not fit
+            Check(AwakeLogic.CardHeight(600, 1000, 64, 48) == 64 && AwakeLogic.CardHeight(1000, 1000, 64, 48) == 64, "a window that fits keeps its normal cards");
+            Check(AwakeLogic.CardHeight(1001, 1000, 64, 48) == 48, "a window that is higher than the screen gets lower cards");
+            Check(AwakeLogic.TopThatFits(100, 500, 0, 700) == 100, "a window that is on the screen stays where it is");
+            Check(AwakeLogic.TopThatFits(300, 500, 0, 700) == 200, "a window that grows past the bottom of the screen moves up");
+            Check(AwakeLogic.TopThatFits(300, 900, 40, 700) == 40, "the title bar never goes above the screen");
 
             // The update notice: saved next to the app, or only on the release page
             Check(AwakeLogic.UpdateMessage("1.5.0", true) == "Version 1.5.0 is ready to install.", "a saved update is ready to install");
@@ -203,6 +234,18 @@ namespace StayAwake.Tests
                     Check(ColorLogic.Contrast(p.Accent, p.Card) >= 3.0, where + "the switch that is on stands out from its card");
                 }
             }
+
+            // A Windows contrast theme: only the theme's own colours, each text on its own background
+            Color back = Color.Black, fore = Color.White, chosen = ColorTranslator.FromHtml("#8EE3F0"), onChosen = ColorTranslator.FromHtml("#263B50"), grey = ColorTranslator.FromHtml("#A6A6A6");
+            Palette hc = Palette.HighContrast(back, fore, chosen, onChosen, grey);
+            foreach (Color c in new[] { hc.App, hc.Hero, hc.Card, hc.Control, hc.ControlHover, hc.ControlPressed, hc.ControlDisabled, hc.InputActive, hc.SuccessFill, hc.Flyout, hc.SubtleSelected })
+                Check(c == back, "contrast theme: every surface has the theme's background");
+            foreach (Color c in new[] { hc.Fg1, hc.Fg2, hc.CardStroke, hc.ControlStroke, hc.ControlStrokeBottom, hc.ControlStrokeStrong, hc.ButtonStroke, hc.SuccessStroke, hc.SuccessIcon, hc.FlyoutStroke })
+                Check(c == fore, "contrast theme: every text and line has the theme's text colour");
+            Check(hc.Accent == chosen && hc.AccentHover == chosen && hc.AccentPressed == chosen && hc.OnAccent == onChosen, "contrast theme: Start has the theme's highlight colours");
+            Check(hc.SubtleHover == chosen && hc.FgHover == onChosen, "contrast theme: the menu item under the pointer has the theme's highlight colours");
+            Check(hc.FgDisabled == grey, "contrast theme: disabled text has the theme's grey");
+            Check(Palette.For(false, chosen).FgHover == Palette.For(false, chosen).Fg1 && Palette.For(true, chosen).FgHover == Palette.For(true, chosen).Fg1, "without a contrast theme, menu text keeps its colour under the pointer");
 
             Console.WriteLine(failures == 0 ? "All tests passed." : failures + " test(s) failed.");
             return failures == 0 ? 0 : 1;

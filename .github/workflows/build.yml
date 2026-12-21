@@ -14,7 +14,7 @@ jobs:
   build:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Draw the icons
         shell: pwsh
@@ -36,7 +36,7 @@ jobs:
         run: powershell -ExecutionPolicy Bypass -File scripts\screenshots.ps1 -Exe "$PWD\Stay Awake.exe" -OutDir "$PWD\out"
 
       # Also after a failed step, so the pictures taken so far can be looked at.
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
           name: stay-awake
