@@ -165,9 +165,38 @@ namespace StayAwake
         public const string RestartedSwitch = "--restarted";
         public const int RestartWaitMs = 10 * 1000;
 
-        public static string RestartArguments(bool active, DateTime? endUtc, int screen, DateTime startUtc)
+        // inTray: the window is hidden, so the new version opens without its window too.
+        public static string RestartArguments(bool active, DateTime? endUtc, int screen, DateTime startUtc, bool inTray)
         {
-            return active ? RestartedSwitch + " " + ResumeArguments(endUtc, screen, startUtc) : RestartedSwitch;
+            return RestartedSwitch + (inTray ? " " + TraySwitch : "") + (active ? " " + ResumeArguments(endUtc, screen, startUtc) : "");
+        }
+
+        // "--tray": open without the window, with only the tray icon. Windows starts the app this
+        // way at sign-in.
+        public const string TraySwitch = "--tray";
+
+        public static bool StartsInTray(string[] args)
+        {
+            return args != null && Array.IndexOf(args, TraySwitch) >= 0;
+        }
+
+        // "Start automatically when opened". A restart to update is not opening the app: it carries
+        // on with the running session, or stays Off.
+        public static bool StartsWhenOpened(bool setting, string[] args)
+        {
+            return setting && (args == null || Array.IndexOf(args, RestartedSwitch) < 0);
+        }
+
+        // The setting cards get lower when the window would otherwise be higher than the screen.
+        public static int CardHeight(int windowHeight, int screenHeight, int normal, int compact)
+        {
+            return windowHeight > screenHeight ? compact : normal;
+        }
+
+        // Where the top of the window goes so that its bottom stays on the screen.
+        public static int TopThatFits(int top, int height, int screenTop, int screenBottom)
+        {
+            return top + height <= screenBottom ? top : Math.Max(screenTop, screenBottom - height);
         }
 
         // Only one Stay Awake runs at a time. How long a copy that has just started waits for
@@ -223,6 +252,32 @@ namespace StayAwake
         }
     }
 
+    // The app's entry in Windows' list of startup apps (the Run key of the registry).
+    internal static class SignInLogic
+    {
+        public static string Command(string exePath)
+        {
+            return "\"" + exePath + "\" " + AwakeLogic.TraySwitch;
+        }
+
+        // The program in an entry that Command made; null for anything else.
+        public static string ExePath(string command)
+        {
+            if (string.IsNullOrEmpty(command) || command[0] != '"') return null;
+            int end = command.IndexOf('"', 1);
+            return end > 1 ? command.Substring(1, end - 1) : null;
+        }
+
+        // approved: what Windows remembers about the entry (the StartupApproved key). An odd first
+        // byte means that it was turned off in Settings > Apps > Startup or in Task Manager. An
+        // entry for a copy of the app in another folder is not this app's.
+        public static bool IsOn(string command, byte[] approved, string exePath)
+        {
+            if (!string.Equals(ExePath(command), exePath, StringComparison.OrdinalIgnoreCase) || exePath == null) return false;
+            return approved == null || approved.Length == 0 || (approved[0] & 1) == 0;
+        }
+    }
+
     internal static class ColorLogic
     {
         public static Color Mix(Color a, Color b, float t)
@@ -270,7 +325,7 @@ namespace StayAwake
         public Color App, Hero, Card, CardStroke;
         public Color Control, ControlHover, ControlPressed, ControlDisabled, ControlStroke, ControlStrokeBottom, ControlStrokeStrong, InputActive;
         public Color ButtonStroke;
-        public Color Fg1, Fg2, FgDisabled;
+        public Color Fg1, Fg2, FgDisabled, FgHover;
         public Color Accent, AccentHover, AccentPressed, OnAccent;
         public Color SuccessFill, SuccessStroke, SuccessIcon;
         public Color Flyout, FlyoutStroke, SubtleHover, SubtleSelected;
@@ -309,6 +364,22 @@ namespace StayAwake
             p.AccentHover = ColorLogic.Mix(p.Accent, dark ? Color.White : Color.Black, 0.10f);
             p.AccentPressed = ColorLogic.Mix(p.Accent, dark ? Color.White : Color.Black, 0.18f);
             p.SubtleSelected = ColorLogic.Mix(p.Flyout, p.SubtleHover, 0.6f);
+            p.FgHover = p.Fg1;
+            return p;
+        }
+
+        // A Windows contrast theme (Settings > Accessibility): only the theme's own colours.
+        public static Palette HighContrast(Color back, Color text, Color highlight, Color onHighlight, Color disabled)
+        {
+            var p = new Palette();
+            p.App = p.Hero = p.Card = p.SuccessFill = p.Flyout = p.SubtleSelected = back;
+            p.Control = p.ControlHover = p.ControlPressed = p.ControlDisabled = p.InputActive = back;
+            p.CardStroke = p.ControlStroke = p.ControlStrokeBottom = p.ControlStrokeStrong = p.ButtonStroke = text;
+            p.SuccessStroke = p.SuccessIcon = p.FlyoutStroke = text;
+            p.Fg1 = p.Fg2 = text;
+            p.FgDisabled = disabled;
+            p.Accent = p.AccentHover = p.AccentPressed = p.SubtleHover = highlight;
+            p.OnAccent = p.FgHover = onHighlight;
             return p;
         }
     }

@@ -1,5 +1,16 @@
 # Baseline (stay-awake)
 
+## Audit of 2026-12-21
+
+| Gate | Baseline (main, 5646c09) | Final (this branch) |
+| --- | --- | --- |
+| `tests/UpdateLogicTests.cs` | 26 passed, 0 failed | 26 passed, 0 failed |
+| `tests/LogicTests.cs` | 184 passed, 0 failed | 231 passed, 0 failed |
+| Whole app compiles (C# 5) | yes | yes |
+| Build, tests, click-through and pictures on Windows | green on main (CI) | CI on the pull request |
+
+- New this time: the window was also run on Linux (Mono 6.8 with Xvfb, the Windows calls replaced by stand-ins), so every state was looked at and changes were compared before and after. Fonts and icons differ from Windows there.
+
 ## Audit of 2026-12-15
 
 - CI on `main` (commit 1b80e7f): Build green, Release green (v2.2.2).

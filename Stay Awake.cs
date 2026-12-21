@@ -81,7 +81,7 @@ namespace StayAwake
         public static Color App, Hero, Card, CardStroke;
         public static Color Control, ControlHover, ControlPressed, ControlDisabled, ControlStroke, ControlStrokeBottom, ControlStrokeStrong, InputActive;
         public static Color ButtonStroke;
-        public static Color Fg1, Fg2, FgDisabled;
+        public static Color Fg1, Fg2, FgDisabled, FgHover;
         public static Color Accent, AccentHover, AccentPressed, OnAccent;
         public static Color SuccessFill, SuccessStroke, SuccessIcon;
         public static Color Flyout, FlyoutStroke, SubtleHover, SubtleSelected;
@@ -94,6 +94,7 @@ namespace StayAwake
         public static bool HasIcons;
         public const char GlyphClock = '\uE823';
         public const char GlyphScreen = '\uE7F4';
+        public const char GlyphSignIn = '\uE77B';
         public const char GlyphPower = '\uE7E8';
         public const char GlyphChevronDown = '\uE70D';
         public const char GlyphCompleted = '\uE930';
@@ -111,12 +112,14 @@ namespace StayAwake
             int abgr = ReadDword(@"Software\Microsoft\Windows\DWM", "AccentColor", -1);
             if (abgr != -1) accentBase = Color.FromArgb(abgr & 0xFF, (abgr >> 8) & 0xFF, (abgr >> 16) & 0xFF);
 
-            Palette p = Palette.For(Dark, accentBase);
+            Palette p = SystemInformation.HighContrast
+                ? Palette.HighContrast(SystemColors.Window, SystemColors.WindowText, SystemColors.Highlight, SystemColors.HighlightText, SystemColors.GrayText)
+                : Palette.For(Dark, accentBase);
             App = p.App; Hero = p.Hero; Card = p.Card; CardStroke = p.CardStroke;
             Control = p.Control; ControlHover = p.ControlHover; ControlPressed = p.ControlPressed;
             ControlDisabled = p.ControlDisabled; ControlStroke = p.ControlStroke; ControlStrokeBottom = p.ControlStrokeBottom;
             ControlStrokeStrong = p.ControlStrokeStrong; InputActive = p.InputActive; ButtonStroke = p.ButtonStroke;
-            Fg1 = p.Fg1; Fg2 = p.Fg2; FgDisabled = p.FgDisabled;
+            Fg1 = p.Fg1; Fg2 = p.Fg2; FgDisabled = p.FgDisabled; FgHover = p.FgHover;
             Accent = p.Accent; AccentHover = p.AccentHover; AccentPressed = p.AccentPressed; OnAccent = p.OnAccent;
             SuccessFill = p.SuccessFill; SuccessStroke = p.SuccessStroke; SuccessIcon = p.SuccessIcon;
             Flyout = p.Flyout; FlyoutStroke = p.FlyoutStroke; SubtleHover = p.SubtleHover; SubtleSelected = p.SubtleSelected;
@@ -567,13 +570,13 @@ namespace StayAwake
             }
         }
 
-        // Room for the longer of the two words, the track, and 4 px around for the focus ring.
+        // Room for the longer of the two words, the track, and room around them for the focus ring.
         public Size PreferredSwitchSize
         {
             get
             {
                 int words = Math.Max(Theme.TextWidth("On", Font), Theme.TextWidth("Off", Font));
-                return new Size(Theme.S(4) + words + Theme.S(10) + Theme.S(40) + Theme.S(4), Theme.S(28));
+                return new Size(Theme.S(8) + words + Theme.S(10) + Theme.S(40) + Theme.S(4), Theme.S(28));
             }
         }
 
@@ -620,7 +623,7 @@ namespace StayAwake
             using (var b = new SolidBrush(isOn ? Theme.OnAccent : hover ? Theme.Fg1 : Theme.Fg2))
                 g.FillEllipse(b, thumbX, y + (h - thumb) / 2f, thumb, thumb);
 
-            var textRect = new Rectangle(Theme.S(4), 0, (int)x - Theme.S(10) - Theme.S(4), Height);
+            var textRect = new Rectangle(Theme.S(8), 0, (int)x - Theme.S(10) - Theme.S(8), Height);
             TextRenderer.DrawText(g, isOn ? "On" : "Off", Font, textRect, Theme.Fg1,
                 Theme.PlainText | TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter | TextFormatFlags.Right);
 
@@ -685,6 +688,58 @@ namespace StayAwake
                 }
                 catch (Exception) { }
             }
+        }
+    }
+
+    // Opening the app when the person signs in to Windows: an entry in the Run key of the current
+    // user. Windows keeps its own on/off for it (StartupApproved), which people change in Settings
+    // > Apps > Startup or in Task Manager, so the state is always read from Windows.
+    internal static class SignInStart
+    {
+        private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+        private const string ApprovedKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";
+        private const string Entry = "Stay Awake";
+
+        public static bool On
+        {
+            get { return SignInLogic.IsOn(Read(RunKey) as string, Read(ApprovedKey) as byte[], Application.ExecutablePath); }
+            set
+            {
+                try
+                {
+                    using (var k = Registry.CurrentUser.CreateSubKey(RunKey))
+                    {
+                        if (value) k.SetValue(Entry, SignInLogic.Command(Application.ExecutablePath));
+                        else k.DeleteValue(Entry, false);
+                    }
+                    using (var k = Registry.CurrentUser.OpenSubKey(ApprovedKey, true))
+                        if (k != null) k.DeleteValue(Entry, false);
+                }
+                catch (Exception) { }
+            }
+        }
+
+        // The app was moved to another folder: the entry follows it, as long as its old place is empty.
+        public static void Repair()
+        {
+            try
+            {
+                string path = SignInLogic.ExePath(Read(RunKey) as string);
+                if (path == null || System.IO.File.Exists(path)) return;
+                using (var k = Registry.CurrentUser.OpenSubKey(RunKey, true))
+                    k.SetValue(Entry, SignInLogic.Command(Application.ExecutablePath));
+            }
+            catch (Exception) { }
+        }
+
+        private static object Read(string key)
+        {
+            try
+            {
+                using (var k = Registry.CurrentUser.OpenSubKey(key))
+                    return k == null ? null : k.GetValue(Entry);
+            }
+            catch (Exception) { return null; }
         }
     }
 
@@ -836,7 +891,7 @@ namespace StayAwake
 
         protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
         {
-            e.TextColor = e.Item.Enabled ? Theme.Fg1 : Theme.FgDisabled;
+            e.TextColor = !e.Item.Enabled ? Theme.FgDisabled : e.Item.Selected ? Theme.FgHover : Theme.Fg1;
             base.OnRenderItemText(e);
         }
 
@@ -855,6 +910,7 @@ namespace StayAwake
         private readonly Card keepCard;
         private readonly Card durationCard;
         private readonly Card screenCard;
+        private readonly Card signInCard;
         private readonly Card startOnOpenCard;
         private readonly FluentButton btnRestart;
         private readonly ToolStripMenuItem trayUpdate;
@@ -868,6 +924,7 @@ namespace StayAwake
         private readonly FluentDropdown ddScreen;
         private readonly NumberBox nudHours;
         private readonly NumberBox nudMinutes;
+        private readonly FluentSwitch swSignIn;
         private readonly FluentSwitch swStartOnOpen;
         private readonly FluentButton btnStartStop;
         private readonly Timer tick;
@@ -888,13 +945,16 @@ namespace StayAwake
         private bool updateSaved;
         private bool reallyExit;
         private bool showUpdate;
-        private bool layoutPending;
+        private bool startHidden;
+        private bool readingSignIn;
 
         // previewUpdate: only for scripts\screenshots.ps1, shows the update notice for that version
         // without an update being there.
         // resume: the session to carry on with after "Restart to update", or null.
-        internal MainForm(string previewUpdate, ResumeState resume)
+        // startNow: "Start automatically when opened" applies. inTray: open without the window.
+        internal MainForm(string previewUpdate, ResumeState resume, bool startNow, bool inTray)
         {
+            startHidden = inTray;
             Text = "Stay Awake";
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
@@ -952,8 +1012,21 @@ namespace StayAwake
             ddScreen.SelectedIndex = AwakeLogic.ScreenOn;
             screenCard.Controls.Add(ddScreen);
 
+            // Windows opens the app, in the tray, when the person signs in.
+            SignInStart.Repair();
+            signInCard = new Card { Glyph = Theme.GlyphSignIn, Title = "Open when you sign in", TabIndex = 5 };
+            swSignIn = new FluentSwitch("Open when you sign in") { Checked = SignInStart.On };
+            swSignIn.Size = swSignIn.PreferredSwitchSize;
+            swSignIn.CheckedChanged += delegate
+            {
+                if (readingSignIn) return;
+                SignInStart.On = swSignIn.Checked;
+                ReadSignIn(); // Shows what Windows really has, also when it refused the change.
+            };
+            signInCard.Controls.Add(swSignIn);
+
             // Remembered between runs: start keeping awake as soon as the app opens.
-            startOnOpenCard = new Card { Glyph = Theme.GlyphPower, Title = "Start automatically when opened", TabIndex = 5 };
+            startOnOpenCard = new Card { Glyph = Theme.GlyphPower, Title = "Start automatically when opened", TabIndex = 6 };
             swStartOnOpen = new FluentSwitch("Start automatically when opened") { Checked = Settings.StartOnOpen };
             swStartOnOpen.Size = swStartOnOpen.PreferredSwitchSize;
             swStartOnOpen.CheckedChanged += delegate { Settings.StartOnOpen = swStartOnOpen.Checked; };
@@ -969,7 +1042,7 @@ namespace StayAwake
             nudHours.Enter += delegate { if (!active) ddKeepAwake.SelectedIndex = AwakeLogic.Timed; };
             nudMinutes.Enter += delegate { if (!active) ddKeepAwake.SelectedIndex = AwakeLogic.Timed; };
 
-            Controls.AddRange(new Control[] { heroCard, updateBar, keepCard, durationCard, screenCard, startOnOpenCard, lblVersion });
+            Controls.AddRange(new Control[] { heroCard, updateBar, keepCard, durationCard, screenCard, signInCard, startOnOpenCard, lblVersion });
 
             tick = new Timer { Interval = 1000 };
             tick.Tick += OnTick;
@@ -988,7 +1061,8 @@ namespace StayAwake
             menu.HandleCreated += delegate { Native.SetSmallRoundCorners(menu.Handle); };
 
             tray = new NotifyIcon { Icon = trayIdle, Text = AwakeLogic.TrayTip(false, null, DateTime.Now), Visible = true, ContextMenuStrip = menu };
-            tray.DoubleClick += delegate { ShowFromTray(); };
+            // One click opens the window, as with the other icons in the Windows 11 tray.
+            tray.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) ShowFromTray(); };
 
             Resize += delegate { if (WindowState == FormWindowState.Minimized) Hide(); };
 
@@ -1002,7 +1076,7 @@ namespace StayAwake
 
             if (previewUpdate != null) ShowUpdateNotice(previewUpdate, true);
             if (resume != null) ResumeAwake(resume);
-            else if (swStartOnOpen.Checked) StartAwake();
+            else if (startNow) StartAwake();
         }
 
         // Puts everything in its place from top to bottom and makes the window fit. The status
@@ -1010,8 +1084,7 @@ namespace StayAwake
         private void Relayout()
         {
             // A minimized window keeps its size; the layout is done when it is shown again.
-            if (WindowState == FormWindowState.Minimized) { layoutPending = true; return; }
-            layoutPending = false;
+            if (WindowState == FormWindowState.Minimized) return;
             Func<float, int> S = Theme.S;
             SuspendLayout();
             int y = S(12);
@@ -1022,8 +1095,16 @@ namespace StayAwake
             lblBig.SetBounds(S(20), S(20), heroTextW, S(36));
             lblDetail.SetBounds(S(20), S(20) + S(36) + S(2), heroTextW, detailH);
             btnStartStop.Location = new Point(cardW - S(20) - btnStartStop.Width, (heroH - btnStartStop.Height) / 2);
-            y += heroH;
 
+            // The rest of the window is fixed in height, except for the setting cards.
+            bool timed = ddKeepAwake.SelectedIndex == AwakeLogic.Timed;
+            Rectangle screen = (IsHandleCreated ? Screen.FromControl(this) : Screen.PrimaryScreen).WorkingArea;
+            int frame = SizeFromClientSize(Size.Empty).Height;
+            int normalH = frame + y + heroH + (showUpdate ? S(56) : 0) + S(12) + 4 * S(64) + 3 * S(4)
+                + (timed ? S(52) + S(4) : 0) + S(8) + S(16) + S(12);
+            int cardH = AwakeLogic.CardHeight(normalH, screen.Height, S(64), S(48));
+
+            y += heroH;
             updateBar.Visible = showUpdate;
             if (showUpdate)
             {
@@ -1034,11 +1115,10 @@ namespace StayAwake
             }
 
             y += S(12);
-            keepCard.SetBounds(pad, y, cardW, S(64));
+            keepCard.SetBounds(pad, y, cardW, cardH);
             PlaceAtRight(keepCard, ddKeepAwake);
-            y += S(64) + S(4);
+            y += cardH + S(4);
 
-            bool timed = ddKeepAwake.SelectedIndex == AwakeLogic.Timed;
             durationCard.Visible = timed;
             if (timed)
             {
@@ -1051,20 +1131,73 @@ namespace StayAwake
                 y += S(52) + S(4);
             }
 
-            screenCard.SetBounds(pad, y, cardW, S(64));
+            screenCard.SetBounds(pad, y, cardW, cardH);
             PlaceAtRight(screenCard, ddScreen);
-            y += S(64) + S(4);
+            y += cardH + S(4);
 
-            startOnOpenCard.SetBounds(pad, y, cardW, S(64));
-            swStartOnOpen.Location = new Point(cardW - S(16) + S(4) - swStartOnOpen.Width, (S(64) - swStartOnOpen.Height) / 2);
-            y += S(64);
+            signInCard.SetBounds(pad, y, cardW, cardH);
+            PlaceSwitch(signInCard, swSignIn);
+            y += cardH + S(4);
+
+            startOnOpenCard.SetBounds(pad, y, cardW, cardH);
+            PlaceSwitch(startOnOpenCard, swStartOnOpen);
+            y += cardH;
 
             y += S(8);
             lblVersion.SetBounds(pad, y, cardW, S(16));
             y += S(16) + S(12);
 
+            bool grows = IsHandleCreated && y > ClientSize.Height;
             ClientSize = new Size(cardW + 2 * pad, y);
+            if (grows) Top = AwakeLogic.TopThatFits(Top, Height, screen.Top, screen.Bottom);
             ResumeLayout(false);
+        }
+
+        // The first layout is made before Windows has chosen the screen, and screens can change while
+        // the window is hidden: fit it to the screen it is on now.
+        private void FitScreen()
+        {
+            Relayout();
+            Rectangle screen = Screen.FromControl(this).WorkingArea;
+            Top = AwakeLogic.TopThatFits(Top, Height, screen.Top, screen.Bottom);
+        }
+
+        protected override void OnLoad(EventArgs e)
+        {
+            base.OnLoad(e);
+            FitScreen();
+        }
+
+        // A switch at the right of its card. It has 4 px around it for the focus ring.
+        private static void PlaceSwitch(Card card, FluentSwitch toggle)
+        {
+            toggle.Location = new Point(card.Width - Theme.S(16) + Theme.S(4) - toggle.Width, (card.Height - toggle.Height) / 2);
+        }
+
+        // What Windows has for "Open when you sign in"; it can also be changed in Windows Settings.
+        private void ReadSignIn()
+        {
+            readingSignIn = true;
+            swSignIn.Checked = SignInStart.On;
+            readingSignIn = false;
+        }
+
+        protected override void OnActivated(EventArgs e)
+        {
+            base.OnActivated(e);
+            ReadSignIn();
+        }
+
+        // Opened in the tray: the window is made, but stays hidden until it is asked for.
+        protected override void SetVisibleCore(bool value)
+        {
+            if (startHidden && value)
+            {
+                startHidden = false;
+                value = false;
+                if (!IsHandleCreated) CreateHandle();
+            }
+            base.SetVisibleCore(value);
         }
 
         // A dropdown at the right of its card, as wide as its choice needs and the title allows.
@@ -1112,7 +1245,7 @@ namespace StayAwake
         private void RestartToUpdate()
         {
             if (!updateSaved) { updater.OpenReleasePage(); return; }
-            string arguments = AwakeLogic.RestartArguments(active, endTime, ddScreen.SelectedIndex, startTime);
+            string arguments = AwakeLogic.RestartArguments(active, endTime, ddScreen.SelectedIndex, startTime, !Visible);
             if (!updater.InstallAndRestart(arguments)) return;
             reallyExit = true;
             Close();
@@ -1120,7 +1253,7 @@ namespace StayAwake
 
         private void OnUserPreferenceChanged(object sender, UserPreferenceChangedEventArgs e)
         {
-            if (e.Category != UserPreferenceCategory.General && e.Category != UserPreferenceCategory.Color) return;
+            if (e.Category != UserPreferenceCategory.General && e.Category != UserPreferenceCategory.Color && e.Category != UserPreferenceCategory.Accessibility) return;
             if (InvokeRequired) { BeginInvoke(new Action(ReloadTheme)); return; }
             ReloadTheme();
         }
@@ -1141,7 +1274,7 @@ namespace StayAwake
             lblBig.ForeColor = Theme.Fg1;
             lblDetail.ForeColor = Theme.Fg2;
             updateBar.BackColor = Theme.SuccessFill;
-            foreach (var card in new[] { keepCard, durationCard, screenCard, startOnOpenCard })
+            foreach (var card in new[] { keepCard, durationCard, screenCard, signInCard, startOnOpenCard })
                 card.BackColor = Theme.Card;
             lblH.BackColor = lblM.BackColor = Theme.Card;
             nudHours.ApplyColors();
@@ -1297,6 +1430,7 @@ namespace StayAwake
             {
                 t.Stop();
                 t.Dispose();
+                if (!active) return; // Stopped again in the meantime.
                 Native.SendMessage(Handle, Native.WM_SYSCOMMAND, (IntPtr)Native.SC_MONITORPOWER, (IntPtr)Native.MONITOR_OFF);
             };
             t.Start();
@@ -1306,7 +1440,7 @@ namespace StayAwake
         {
             Show();
             WindowState = FormWindowState.Normal;
-            if (layoutPending) Relayout();
+            FitScreen();
             Activate();
         }
 
@@ -1436,7 +1570,7 @@ namespace StayAwake
             {
                 if (!instance.Acquire(AwakeLogic.InstanceWaitMs(args)))
                 {
-                    SingleInstance.ShowRunning();
+                    if (!AwakeLogic.StartsInTray(args)) SingleInstance.ShowRunning();
                     return;
                 }
                 Run(args);
@@ -1460,7 +1594,7 @@ namespace StayAwake
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             Theme.Load();
-            Application.Run(new MainForm(previewUpdate, resume));
+            Application.Run(new MainForm(previewUpdate, resume, AwakeLogic.StartsWhenOpened(Settings.StartOnOpen, args), AwakeLogic.StartsInTray(args)));
         }
     }
 }
