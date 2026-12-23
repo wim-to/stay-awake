@@ -15,20 +15,17 @@ using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
+// Windows' own libraries (kernel32, user32, dwmapi) are only ever loaded from the Windows folder,
+// never from the folder the app happens to be in.
+[assembly: DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+
 namespace StayAwake
 {
     internal static class Native
     {
-        [Flags]
-        public enum ExecutionState : uint
-        {
-            SystemRequired = 0x00000001,
-            DisplayRequired = 0x00000002,
-            Continuous = 0x80000000
-        }
-
+        // The flags are in AwakeLogic (ExecutionFlags, ReleaseFlags).
         [DllImport("kernel32.dll", SetLastError = true)]
-        public static extern ExecutionState SetThreadExecutionState(ExecutionState esFlags);
+        public static extern uint SetThreadExecutionState(uint esFlags);
 
         [DllImport("user32.dll")]
         public static extern IntPtr SendMessage(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
@@ -103,8 +100,6 @@ namespace StayAwake
 
         public static Color Hex(string hex) { return ColorTranslator.FromHtml(hex); }
 
-        public static Color Mix(Color a, Color b, float t) { return ColorLogic.Mix(a, b, t); }
-
         public static void Load()
         {
             Dark = ReadDword(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 1) == 0;
@@ -172,6 +167,15 @@ namespace StayAwake
             p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
             p.CloseFigure();
             return p;
+        }
+
+        // Smooth corners, with whole and half coordinates meaning what they say: a 1 px line
+        // drawn at x + 0.5 fills exactly the pixel x, in its own colour. Without the pixel
+        // offset the same line is spread over two pixels at half strength.
+        public static void Smooth(Graphics g)
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = PixelOffsetMode.Half;
         }
 
         public const TextFormatFlags PlainText = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix;
@@ -242,7 +246,7 @@ namespace StayAwake
         {
             var g = e.Graphics;
             g.Clear(Theme.App);
-            g.SmoothingMode = SmoothingMode.AntiAlias;
+            Theme.Smooth(g);
             using (var path = Theme.Rounded(new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f), Theme.S(Radius)))
             using (var fill = new SolidBrush(BackColor))
             using (var pen = new Pen(Theme.CardStroke))
@@ -280,7 +284,7 @@ namespace StayAwake
         {
             var g = e.Graphics;
             g.Clear(Theme.App);
-            g.SmoothingMode = SmoothingMode.AntiAlias;
+            Theme.Smooth(g);
             using (var path = Theme.Rounded(new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f), Theme.S(4)))
             using (var fill = new SolidBrush(BackColor))
             using (var pen = new Pen(Theme.SuccessStroke))
@@ -319,7 +323,7 @@ namespace StayAwake
         {
             var g = e.Graphics;
             g.Clear(Parent != null ? Parent.BackColor : Theme.Card);
-            g.SmoothingMode = SmoothingMode.AntiAlias;
+            Theme.Smooth(g);
 
             Color fill = !Enabled ? Theme.ControlDisabled : pressed ? FillPressed : hover ? FillHover : Fill;
             Color text = Enabled ? TextColor : Theme.FgDisabled;
@@ -368,7 +372,7 @@ namespace StayAwake
             AccessibleName = accessibleName;
             TabStop = true;
             Font = Theme.Body;
-            closedAt = Environment.TickCount - 10000;
+            closedAt = unchecked(Environment.TickCount - 10000);
 
             menu = new ContextMenuStrip { ShowImageMargin = false, ShowCheckMargin = false, Font = Theme.Body, Renderer = new FluentMenuRenderer(), Padding = new Padding(0, Theme.S(4), 0, Theme.S(4)) };
             for (int i = 0; i < items.Length; i++)
@@ -377,7 +381,7 @@ namespace StayAwake
                 menu.Items.Add(new ToolStripMenuItem(items[i], null, delegate { SelectedIndex = index; }));
             }
             menu.HandleCreated += delegate { Native.SetSmallRoundCorners(menu.Handle); };
-            menu.Closed += delegate { open = false; closedAt = Environment.TickCount; Invalidate(); };
+            menu.Closed += delegate { open = false; closedAt = Environment.TickCount; Invalidate(); NotifyExpanded(); };
         }
 
         public int SelectedIndex
@@ -421,11 +425,18 @@ namespace StayAwake
                     item.Padding = new Padding(basePadding.Left, basePadding.Top, basePadding.Right + extra, basePadding.Bottom);
             open = true;
             Invalidate();
+            NotifyExpanded();
             // A list that is wider than the field lines up with the field's right edge, so it
             // stays inside the window.
             int left = Math.Min(0, Width - menu.GetPreferredSize(Size.Empty).Width);
             menu.Show(this, new Point(left, Height + Theme.S(2)));
             menu.Items[selected].Select();
+        }
+
+        // Tells screen readers that the list opened or closed.
+        private void NotifyExpanded()
+        {
+            if (IsHandleCreated) AccessibilityNotifyClients(AccessibleEvents.StateChange, -1);
         }
 
         protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
@@ -440,7 +451,7 @@ namespace StayAwake
             if (e.Button != MouseButtons.Left) return;
             Focus();
             // A click on the field while the menu is open has just closed it: leave it closed.
-            if (unchecked(Environment.TickCount - closedAt) < 250) return;
+            if (AwakeLogic.ClosedJustNow(Environment.TickCount, closedAt)) return;
             OpenMenu();
         }
 
@@ -454,6 +465,8 @@ namespace StayAwake
         protected override void OnKeyDown(KeyEventArgs e)
         {
             base.OnKeyDown(e);
+            // Alt+F4 is not F4: it closes the window, as everywhere in Windows.
+            if (e.KeyCode == Keys.F4 && e.Alt) return;
             if (e.KeyCode == Keys.F4 || e.KeyCode == Keys.Space || e.KeyCode == Keys.Enter || (e.Alt && (e.KeyCode == Keys.Down || e.KeyCode == Keys.Up)))
             {
                 OpenMenu();
@@ -469,7 +482,7 @@ namespace StayAwake
         {
             var g = e.Graphics;
             g.Clear(Parent != null ? Parent.BackColor : Theme.Card);
-            g.SmoothingMode = SmoothingMode.AntiAlias;
+            Theme.Smooth(g);
 
             Color fill = !Enabled ? Theme.ControlDisabled : open ? Theme.ControlPressed : hover ? Theme.ControlHover : Theme.Control;
             Color text = Enabled ? Theme.Fg1 : Theme.FgDisabled;
@@ -603,7 +616,7 @@ namespace StayAwake
         {
             var g = e.Graphics;
             g.Clear(Parent != null ? Parent.BackColor : Theme.Card);
-            g.SmoothingMode = SmoothingMode.AntiAlias;
+            Theme.Smooth(g);
 
             float w = Theme.S(40), h = Theme.S(20);
             float x = Width - Theme.S(4) - w, y = (Height - h) / 2f;
@@ -774,7 +787,7 @@ namespace StayAwake
                     if (ValueChanged != null) ValueChanged(this, EventArgs.Empty);
                 }
             };
-            box.KeyPress += (s, e) => { if (!char.IsDigit(e.KeyChar) && !char.IsControl(e.KeyChar)) e.Handled = true; };
+            box.KeyPress += (s, e) => { if (!AwakeLogic.IsPlainDigit(e.KeyChar) && !char.IsControl(e.KeyChar)) e.Handled = true; };
             box.KeyDown += (s, e) =>
             {
                 if (e.KeyCode == Keys.Up) { Value = value + 1; e.Handled = true; box.SelectAll(); }
@@ -820,7 +833,7 @@ namespace StayAwake
             box.BackColor = !Enabled ? Theme.ControlDisabled : box.Focused ? Theme.InputActive : Theme.Control;
             var g = e.Graphics;
             g.Clear(Parent != null ? Parent.BackColor : Theme.Card);
-            g.SmoothingMode = SmoothingMode.AntiAlias;
+            Theme.Smooth(g);
             var r = new RectangleF(0.5f, 0.5f, Width - 1f, Height - 1f);
             using (var path = Theme.Rounded(r, Theme.S(4)))
             {
@@ -874,8 +887,10 @@ namespace StayAwake
             bool hot = e.Item.Selected && e.Item.Enabled;
             if (!hot && !chosen) return;
             var g = e.Graphics;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            var r = new RectangleF(Theme.S(4), 1, e.Item.Width - Theme.S(8), e.Item.Height - 2);
+            Theme.Smooth(g);
+            // The same 4 px at both sides of the list, also when the item is wider than the list.
+            float right = Math.Min(e.Item.Width, e.ToolStrip.Width - e.Item.Bounds.X) - Theme.S(4);
+            var r = new RectangleF(Theme.S(4), 1, right - Theme.S(4), e.Item.Height - 2);
             using (var path = Theme.Rounded(r, Theme.S(4)))
             using (var b = new SolidBrush(hot ? Theme.SubtleHover : Theme.SubtleSelected))
                 g.FillPath(b, path);
@@ -892,6 +907,9 @@ namespace StayAwake
         protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
         {
             e.TextColor = !e.Item.Enabled ? Theme.FgDisabled : e.Item.Selected ? Theme.FgHover : Theme.Fg1;
+            // In the middle of its row, where the highlight and the accent bar are.
+            e.TextRectangle = new Rectangle(e.TextRectangle.X, 0, e.TextRectangle.Width, e.Item.Height);
+            e.TextFormat |= TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine;
             base.OnRenderItemText(e);
         }
 
@@ -1029,7 +1047,12 @@ namespace StayAwake
             startOnOpenCard = new Card { Glyph = Theme.GlyphPower, Title = "Start automatically when opened", TabIndex = 6 };
             swStartOnOpen = new FluentSwitch("Start automatically when opened") { Checked = Settings.StartOnOpen };
             swStartOnOpen.Size = swStartOnOpen.PreferredSwitchSize;
-            swStartOnOpen.CheckedChanged += delegate { Settings.StartOnOpen = swStartOnOpen.Checked; };
+            swStartOnOpen.CheckedChanged += delegate
+            {
+                Settings.StartOnOpen = swStartOnOpen.Checked;
+                // Shows what was really saved, also when Windows refused the change.
+                swStartOnOpen.Checked = Settings.StartOnOpen;
+            };
             startOnOpenCard.Controls.Add(swStartOnOpen);
 
             lblVersion = new FluentLabel { Font = Theme.Caption, Text = AwakeLogic.VersionText(Assembly.GetExecutingAssembly().GetName().Version) };
@@ -1067,6 +1090,8 @@ namespace StayAwake
             Resize += delegate { if (WindowState == FormWindowState.Minimized) Hide(); };
 
             SystemEvents.UserPreferenceChanged += OnUserPreferenceChanged;
+            SystemEvents.PowerModeChanged += OnPowerModeChanged;
+            SystemEvents.TimeChanged += OnTimeChanged;
 
             ApplyTheme();
             UpdateUi();
@@ -1258,6 +1283,36 @@ namespace StayAwake
             ReloadTheme();
         }
 
+        // The PC woke up. Windows ends an app's request to stay awake when a person puts the PC
+        // to sleep (Sleep, the lid, the power button), so a session that is still on asks again.
+        private void OnPowerModeChanged(object sender, PowerModeChangedEventArgs e)
+        {
+            if (e.Mode != PowerModes.Resume) return;
+            // The request belongs to the window's own thread.
+            if (InvokeRequired) { BeginInvoke(new Action(AskAgain)); return; }
+            AskAgain();
+        }
+
+        private void AskAgain()
+        {
+            if (!active) return;
+            Native.SetThreadExecutionState(AwakeLogic.ReleaseFlags);
+            ApplyExecutionState();
+        }
+
+        // The clock or the time zone of Windows changed: "Until ..." follows the new local time.
+        private void OnTimeChanged(object sender, EventArgs e)
+        {
+            if (InvokeRequired) { BeginInvoke(new Action(ShowNewLocalTime)); return; }
+            ShowNewLocalTime();
+        }
+
+        private void ShowNewLocalTime()
+        {
+            TimeZoneInfo.ClearCachedData();
+            UpdateStatusText();
+        }
+
         private void ReloadTheme()
         {
             Theme.Load();
@@ -1296,9 +1351,8 @@ namespace StayAwake
         {
             if (ddKeepAwake.SelectedIndex == AwakeLogic.Timed)
             {
-                var span = AwakeLogic.Duration(nudHours.Value, nudMinutes.Value);
-                if (span.TotalMinutes < 1) return; // Start is disabled then; this covers the tray item.
-                endTime = DateTime.UtcNow + span;
+                if (!AwakeLogic.CanStart(false, AwakeLogic.Timed, nudHours.Value, nudMinutes.Value)) return;
+                endTime = DateTime.UtcNow + AwakeLogic.Duration(nudHours.Value, nudMinutes.Value);
             }
             else
             {
@@ -1344,21 +1398,19 @@ namespace StayAwake
             active = false;
             endTime = null;
             tick.Stop();
-            Native.SetThreadExecutionState(Native.ExecutionState.Continuous); // release
+            Native.SetThreadExecutionState(AwakeLogic.ReleaseFlags);
             UpdateUi();
         }
 
         private void ApplyExecutionState()
         {
-            var flags = Native.ExecutionState.Continuous | Native.ExecutionState.SystemRequired;
-            if (ddScreen.SelectedIndex == AwakeLogic.ScreenOn) flags |= Native.ExecutionState.DisplayRequired;
-            Native.SetThreadExecutionState(flags);
+            Native.SetThreadExecutionState(AwakeLogic.ExecutionFlags(ddScreen.SelectedIndex));
         }
 
         private void OnTick(object sender, EventArgs e)
         {
             if (!active) return;
-            if (endTime.HasValue && DateTime.UtcNow >= endTime.Value)
+            if (AwakeLogic.IsOver(endTime, DateTime.UtcNow))
             {
                 StopAwake();
                 tray.ShowBalloonTip(3000, "Stay Awake", "Time is up. Normal power settings are back.", ToolTipIcon.Info);
@@ -1474,8 +1526,10 @@ namespace StayAwake
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
             SystemEvents.UserPreferenceChanged -= OnUserPreferenceChanged;
+            SystemEvents.PowerModeChanged -= OnPowerModeChanged;
+            SystemEvents.TimeChanged -= OnTimeChanged;
             tick.Stop();
-            Native.SetThreadExecutionState(Native.ExecutionState.Continuous);
+            Native.SetThreadExecutionState(AwakeLogic.ReleaseFlags);
             updater.InstallOnExit();
             tray.Visible = false;
             tray.Dispose();

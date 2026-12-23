@@ -19,15 +19,15 @@ A tiny Windows app that keeps your PC awake, for a set time or until you stop it
 ## Limits set by Windows
 
 - **Laptops on battery:** on laptops with Modern Standby, Windows itself ends an app's request to stay awake 5 minutes after the sleep time-out when the laptop runs on battery ([Microsoft's documentation](https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-powersetrequest)). Plug it in, or set a longer sleep time-out for battery in Windows Settings.
-- Closing the lid, pressing the power button or choosing Sleep still puts the PC to sleep.
+- Closing the lid, pressing the power button or choosing Sleep still puts the PC to sleep. When it wakes up and the app is still on, it asks Windows to stay awake again.
 
 ## Install
 
-Download `Stay-Awake.exe` from the [latest release](https://github.com/wim-to/stay-awake/releases/latest) and put it in a folder of your own, for example `%LOCALAPPDATA%\Programs\Stay Awake`. The app updates by replacing its own file, so it needs a folder you can write to (not `Program Files`; there it only tells you about a new version and opens the release page). Windows SmartScreen may warn because the program isn't code-signed: choose **More info › Run anyway**.
+Download `Stay-Awake.exe` from the [latest release](https://github.com/wim-to/stay-awake/releases/latest) and put it in a folder of your own, for example `%LOCALAPPDATA%\Programs\Stay Awake`. The app updates by replacing its own file, so it needs a folder you can write to (not `Program Files`; there it only tells you about a new version and opens the release page). Choose a folder that only you can write to, not one shared with other people on the PC: whoever can change the file can change what runs when you open it. Windows SmartScreen may warn because the program isn't code-signed: choose **More info › Run anyway**.
 
 ## Privacy
 
-The app sends nothing about you. Its only network traffic is the update check: it asks GitHub (api.github.com) for the latest release and downloads it from github.com, which sees what any download sends (such as your IP address), under [GitHub's privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement). The download is only installed when its SHA-256 checksum matches the one GitHub lists for the release. The checksum is checked when the file is downloaded and once more right before it is installed.
+The app sends nothing about you. Its only network traffic is the update check: it asks GitHub (api.github.com) for the latest release and downloads it from github.com, which passes the download on to GitHub's file servers (a `githubusercontent.com` address). GitHub sees what any download sends (such as your IP address), under [GitHub's privacy statement](https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement). The download is only installed when its SHA-256 checksum matches the one GitHub lists for the release. The checksum is checked when the file is downloaded and once more right before it is installed. A release file of more than 20 MB is not downloaded (the app is about 0.1 MB).
 
 ## Design
 
@@ -49,11 +49,15 @@ The colours and the texts live in `Logic.cs`, the controls in `Stay Awake.cs`.
 
 ## Build
 
-No Visual Studio or SDK needed. Run `build.cmd`, which uses the C# compiler that ships with Windows (.NET Framework 4.x), to produce `Stay Awake.exe`. A local build has version 0.0.0 and never updates itself. `tests\run-tests.cmd` runs the unit tests (the update logic, and the window's texts and colours). On GitHub, every build also starts the app in light and dark mode, clicks through it and saves pictures of each step, checks that starting it a second time leaves one copy running, that a session handed on by "Restart" is carried on, that opening at sign-in works, and that the window follows a contrast theme (`scripts\screenshots.ps1`).
+No Visual Studio or SDK needed. Run `build.cmd`, which uses the C# compiler that ships with Windows (.NET Framework 4.x), to produce `Stay Awake.exe`. A local build has version 0.0.0 and never updates itself. `tests\run-tests.cmd` runs the unit tests (the update logic and its file steps, what Windows is asked for, and the window's texts and colours). On GitHub, every build also starts the app in light and dark mode, clicks through it and saves pictures of each step. It checks in Windows' own list (`powercfg /requests`) that the PC and the screen are really kept awake while the app is on and released on Stop, that a set time ends by itself, that closing the window exits while off and keeps running in the tray while on, that starting it a second time leaves one copy running, that a session handed on by "Restart" is carried on, that opening at sign-in works, and that the window follows a contrast theme (`scripts\screenshots.ps1`).
 
 ## Making a release
 
-Actions → **Release** → Run workflow on `main` → choose `patch` (fixes), `minor` (new features) or `major` (the first release: 1.0.0). It writes the version into `Version.cs`, builds, runs the tests, checks that the program starts, and publishes `Stay-Awake.exe` as a GitHub Release. Installed copies pick it up within 6 hours. You can also publish a release yourself on GitHub with a tag like `v1.2.3`: the workflow then builds that version and attaches `Stay-Awake.exe` with its SHA-256.
+Actions → **Release** → Run workflow on `main` → choose `patch` (fixes), `minor` (new features) or `major` (the first release: 1.0.0). It writes the version into `Version.cs`, builds, runs the unit tests, checks that the program starts, and publishes `Stay-Awake.exe` as a GitHub Release. Installed copies pick it up within 6 hours.
+
+Start it only once **Build** on the newest commit of `main` is green: the release checks that once and stops within a minute (it doesn't wait) while Build is still running or when it failed, because the click-through of the real window only runs in Build.
+
+You can also publish a release yourself on GitHub with a tag like `v1.2.3`: the workflow then builds that version and attaches `Stay-Awake.exe` with its SHA-256. The tag has to point to a commit that is on `main`; any other tag is refused.
 
 The icons (`icon.ico`, `icon-idle.ico`) are generated by `make-icon.ps1`. Rerun it if you change the logo:
 

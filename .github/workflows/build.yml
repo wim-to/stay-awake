@@ -15,6 +15,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Draw the icons
         shell: pwsh
@@ -27,7 +29,7 @@ jobs:
         shell: cmd
         run: build.cmd
 
-      - name: Unit tests (update logic)
+      - name: Unit tests
         shell: cmd
         run: tests\run-tests.cmd
 

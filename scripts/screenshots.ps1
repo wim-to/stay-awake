@@ -16,6 +16,9 @@ public static class Win {
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int how);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+  // What the X in the title bar sends: WM_SYSCOMMAND with SC_CLOSE.
+  public static void ClickClose(IntPtr h) { PostMessage(h, 0x0112, (IntPtr)0xF060, IntPtr.Zero); }
   [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, IntPtr e);
   // The contrast theme switch of Windows, only as a flag: the colours stay as they are.
   [StructLayout(LayoutKind.Sequential)] struct HIGHCONTRAST { public int Size, Flags; public IntPtr Scheme; }
@@ -210,6 +213,58 @@ function Expect([bool]$ok, [string]$what) {
     Write-Host "ok   $what"
 }
 
+# Whether the window shows a text like this (a label, as a screen reader reads it).
+function Says([IntPtr]$h, [string]$pattern) {
+    return @([Acc]::Describe($h) | Where-Object { $_ -like "*name='$pattern'*" }).Count -gt 0
+}
+
+# What the app asks of Windows right now, from Windows' own list (powercfg /requests): the
+# parts of that list (DISPLAY, SYSTEM, ...) that name the app. Empty when it asks for nothing.
+function Awake-Requests {
+    $lines = & powercfg /requests
+    if ($LASTEXITCODE -ne 0 -or @($lines | Where-Object { $_ -match '^SYSTEM:' }).Count -eq 0) {
+        $lines | ForEach-Object { Write-Host $_ }
+        throw "powercfg /requests did not list the requests"
+    }
+    $file = [IO.Path]::GetFileName($Exe)
+    $part = ''
+    $found = @()
+    foreach ($line in $lines) {
+        if ($line -match '^([A-Z]+):\s*$') { $part = $Matches[1] }
+        elseif ($line -like "*$file*") { $found += $part }
+    }
+    return ,@($found | Sort-Object -Unique)
+}
+
+# Waits until the app asks for exactly these parts, and says what it asked for when it does not.
+function Expect-Requests([string[]]$wanted, [string]$what) {
+    $wanted = @($wanted | Sort-Object)
+    for ($i = 0; $i -lt 12; $i++) {
+        $now = Awake-Requests
+        if (($now -join ',') -eq ($wanted -join ',')) { break }
+        Start-Sleep -Milliseconds 250
+    }
+    if (($now -join ',') -ne ($wanted -join ',')) { & powercfg /requests | ForEach-Object { Write-Host $_ } }
+    Expect (($now -join ',') -eq ($wanted -join ',')) "$what (Windows lists: '$($now -join ',')')"
+}
+
+# In a picture of the window: how many rows have the 1 px line of a card in exactly its own
+# colour, with the window's background at its left and the card at its right.
+function Count-CrispCardEdges([string]$picture, [string]$app, [string]$stroke, [string]$card) {
+    $bmp = New-Object System.Drawing.Bitmap (Join-Path $OutDir $picture)
+    $a = [System.Drawing.ColorTranslator]::FromHtml($app).ToArgb()
+    $l = [System.Drawing.ColorTranslator]::FromHtml($stroke).ToArgb()
+    $c = [System.Drawing.ColorTranslator]::FromHtml($card).ToArgb()
+    $rows = 0
+    for ($y = 0; $y -lt $bmp.Height; $y++) {
+        for ($x = 1; $x -lt 60; $x++) {
+            if ($bmp.GetPixel($x, $y).ToArgb() -eq $l -and $bmp.GetPixel($x - 1, $y).ToArgb() -eq $a -and $bmp.GetPixel($x + 1, $y).ToArgb() -eq $c) { $rows++; break }
+        }
+    }
+    $bmp.Dispose()
+    return $rows
+}
+
 function Is-Checked([IntPtr]$control) { return ([Acc]::State($control) -band [Acc]::StateChecked) -ne 0 }
 function Has-Focus([IntPtr]$control) { return ([Acc]::State($control) -band [Acc]::StateFocused) -ne 0 }
 
@@ -220,13 +275,22 @@ foreach ($mode in 'light', 'dark') {
     $p = Open-App $mode
     $h = $p.MainWindowHandle
     Shot $h "window-$mode-idle.png"
+    # The lines around the cards are 1 px in their own colour, not 2 px at half strength.
+    if ($mode -eq 'light') { $edges = Count-CrispCardEdges "window-$mode-idle.png" '#F3F3F3' '#E0E0E0' '#FBFBFB' }
+    else { $edges = Count-CrispCardEdges "window-$mode-idle.png" '#202020' '#3D3D3D' '#2B2B2B' }
+    Expect ($edges -ge 150) "$mode`: the line around the cards is sharp ($edges rows)"
+    Expect (Says $h 'Off') "$mode`: the window says Off"
+    Expect-Requests @() "$mode`: while Off the app asks Windows for nothing"
 
     Click-Control $h (Find-Control $h 'Start' $mode)
     Start-Sleep -Seconds 2
     $stop = Find-Control $h 'Stop' $mode
+    Expect (Says $h 'On for *') "$mode`: the window says how long it has been on"
+    Expect-Requests 'DISPLAY', 'SYSTEM' "$mode`: Keep screen on asks Windows to keep the PC and the screen on"
     Shot $h "window-$mode-active.png"
     Click-Control $h $stop
     Find-Control $h 'Start' $mode | Out-Null
+    Expect-Requests @() "$mode`: Stop gives the PC back to its normal power settings"
 
     # 2. The "Keep awake" dropdown: a combo box that says its choice, and opens a list.
     $keep = Find-Control $h 'Keep awake' $mode
@@ -252,6 +316,8 @@ foreach ($mode in 'light', 'dark') {
     Click-Control $h (Find-Control $h 'Start' $mode)
     Start-Sleep -Seconds 2
     Find-Control $h 'Stop' $mode | Out-Null
+    Expect (Says $h '* left') "$mode`: a set time counts down"
+    Expect-Requests 'SYSTEM' "$mode`: with the screen on its normal time-out only the PC is kept awake"
     Shot $h "window-$mode-set-time-active.png"
     Close-App $p
 
@@ -422,3 +488,49 @@ Expect (@($said | Where-Object { $_ -like "*name='Hours'*value='1'*" }).Count -g
 Expect (@($said | Where-Object { $_ -like "*name='Minutes'*value='30'*" }).Count -gt 0) "after Restart the Minutes field shows the set time again"
 Shot $h "window-light-carried-on.png"
 Close-App $p
+
+# A set time ends by itself: the session stops and the PC goes back to its normal power settings.
+$started = [DateTime]::UtcNow.AddMinutes(-1)
+$ends = [DateTime]::UtcNow.AddSeconds(12)
+$p = Open-App 'the end of a set time' '--restarted', '--resume', "$($ends.Ticks)", '2', "$($started.Ticks)"
+$h = $p.MainWindowHandle
+Find-Control $h 'Stop' 'a set time that has 12 seconds left is not running' | Out-Null
+Expect-Requests 'DISPLAY', 'SYSTEM' "a set time keeps the PC awake until its end"
+$ended = $false
+for ($i = 0; $i -lt 80 -and -not $ended; $i++) { Start-Sleep -Milliseconds 250; $ended = ([Acc]::Find($h, 'Start') -ne [IntPtr]::Zero) }
+Expect $ended "a set time stops by itself at its end"
+Expect (Says $h 'Off') "after the end of a set time the window says Off"
+Expect-Requests @() "after the end of a set time the app asks Windows for nothing"
+Close-App $p
+
+# The X of the window: while Off the app exits, while on it keeps running in the tray.
+$p = Open-App 'close while Off'
+[Win]::ClickClose($p.MainWindowHandle)
+Expect ($p.WaitForExit(10000)) "closing the window while Off exits the app"
+Start-Sleep -Milliseconds 500
+
+$p = Open-App 'close while on'
+$h = $p.MainWindowHandle
+Click-Control $h (Find-Control $h 'Start' 'close while on')
+Find-Control $h 'Stop' 'close while on' | Out-Null
+[Win]::ClickClose($h)
+Start-Sleep -Seconds 2
+$p.Refresh()
+Expect (-not $p.HasExited) "closing the window while on keeps the app running"
+Expect (-not [Win]::IsWindowVisible($h)) "the closed window is hidden in the tray"
+Expect-Requests 'DISPLAY', 'SYSTEM' "in the tray the PC is still kept awake"
+$second = Start-Process -FilePath $Exe -PassThru
+Expect ($second.WaitForExit(15000)) "opening the app again ends by itself while the first one is in the tray"
+for ($i = 0; $i -lt 20 -and -not [Win]::IsWindowVisible($h); $i++) { Start-Sleep -Milliseconds 250 }
+Expect ([Win]::IsWindowVisible($h)) "opening the app again brings the window back from the tray"
+Find-Control $h 'Stop' 'the session was lost while the window was in the tray' | Out-Null
+Close-App $p
+
+# Alt+F4 closes the window, also while a dropdown has the keyboard focus (F4 alone opens its list).
+$p = Open-App 'Alt+F4'
+$h = $p.MainWindowHandle
+$keep = Find-Control $h 'Keep awake' 'Alt+F4'
+Send-Keys $h '{TAB}'
+Expect (Has-Focus $keep) "Tab goes from Start to the Keep awake dropdown"
+Send-Keys $h '%{F4}'
+Expect ($p.WaitForExit(10000)) "Alt+F4 on a dropdown closes the window"

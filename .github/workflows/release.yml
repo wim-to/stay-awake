@@ -7,8 +7,11 @@
 #   - Or publish a release yourself on GitHub with a tag like v1.2.3: the exe is built from that
 #     tag and attached, with its SHA-256 added to the release notes.
 #
-# A run started by hand refuses to publish when: not on main, the tag already exists, or
-# nothing changed since the previous release.
+# A run started by hand refuses to publish when: not on main, the tag already exists, nothing
+# changed since the previous release, or the Build workflow (build.yml: the unit tests and the
+# click-through of the real window) has not passed on this commit of main. It checks that once
+# and does not wait: while Build is still running, run the release again when it is green.
+# A release published by hand is refused when its tag points to a commit that is not on main.
 name: Release
 
 on:
@@ -34,6 +37,10 @@ jobs:
     name: Decide the version
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      # To read whether Build passed on this commit.
+      actions: read
     outputs:
       tag: ${{ steps.plan.outputs.tag }}
       version: ${{ steps.plan.outputs.version }}
@@ -59,6 +66,8 @@ jobs:
           if [ "$EVENT" = "release" ]; then
             # A release published by hand: build exactly what its tag points to.
             [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "Tag $RELEASE_TAG must look like v1.2.3, or installed copies can't compare versions."
+            # Installed copies install what is published here, so only code that is on main is built.
+            git merge-base --is-ancestor "refs/tags/$RELEASE_TAG" origin/main || fail "Tag $RELEASE_TAG points to a commit that is not on main."
             {
               echo "tag=$RELEASE_TAG"
               echo "version=${RELEASE_TAG#v}"
@@ -86,6 +95,24 @@ jobs:
           if [ -n "$previous" ] && [ "$(git rev-list --count "$previous..$GITHUB_SHA")" -eq 0 ]; then
             fail "No commits since the previous release $previous. Nothing to release."
           fi
+          # The click-through of the real window only runs in Build, so a release needs a green
+          # Build on this commit. Only a run that has not shown up yet (a few seconds after a
+          # push) is waited for, briefly.
+          for attempt in $(seq 1 8); do
+            state="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs?head_sha=$GITHUB_SHA&per_page=20" \
+              --jq 'if any(.workflow_runs[]; .conclusion == "success") then "passed"
+                    elif any(.workflow_runs[]; .status != "completed") then "running"
+                    elif (.workflow_runs | length) == 0 then "missing"
+                    else "failed" end')"
+            [ "$state" = missing ] || break
+            sleep 15
+          done
+          case "$state" in
+            passed) echo "Build passed on $GITHUB_SHA." ;;
+            running) echo "::error title=Release not started yet::Build on this commit of main is still running. Run the release again once it is green."; exit 1 ;;
+            missing) fail "No Build run for this commit of main." ;;
+            *) fail "Build failed on this commit of main. Fix main first." ;;
+          esac
           {
             echo "tag=$tag"
             echo "version=$version"
@@ -118,7 +145,7 @@ jobs:
         shell: cmd
         run: build.cmd
 
-      - name: Unit tests (update logic)
+      - name: Unit tests
         shell: cmd
         run: tests\run-tests.cmd
 

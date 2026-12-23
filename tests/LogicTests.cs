@@ -17,6 +17,12 @@ namespace StayAwake.Tests
             if (!ok) failures++;
         }
 
+        // A date or time as the window shows it: its spaces do not break.
+        private static string Shown(DateTime time, string format)
+        {
+            return time.ToString(format).Replace(' ', '\u00A0');
+        }
+
         private static int Main()
         {
             // The choices in the dropdowns
@@ -58,24 +64,55 @@ namespace StayAwake.Tests
             Check(AwakeLogic.ActiveDetail(AwakeLogic.ScreenOn, noEnd, now) == "PC and screen kept on. Runs until you press Stop.", "screen on, until stopped");
             Check(AwakeLogic.ActiveDetail(AwakeLogic.ScreenOffNow, noEnd, now).StartsWith("PC kept awake, screen turned off."), "screen turned off");
             Check(AwakeLogic.ActiveDetail(AwakeLogic.ScreenTimeout, noEnd, now).StartsWith("PC kept awake, screen follows normal time-out."), "screen follows the time-out");
-            Check(AwakeLogic.ActiveDetail(AwakeLogic.ScreenOn, end, now) == "PC and screen kept on. Until " + end.Value.ToString("t") + ".", "a set time says until when");
+            Check(AwakeLogic.ActiveDetail(AwakeLogic.ScreenOn, end, now) == "PC and screen kept on. Until " + Shown(end.Value, "t") + ".", "a set time says until when");
 
             // The tray icon uses the window's words: Off, On, until stopped
             Check(AwakeLogic.TrayTip(false, noEnd, now) == "Stay Awake: off", "tray text while off");
             Check(AwakeLogic.TrayTip(true, noEnd, now) == "Stay Awake: on until stopped", "tray text until stopped");
-            Check(AwakeLogic.TrayTip(true, end, now) == "Stay Awake: on until " + end.Value.ToString("t"), "tray text for a set time");
+            Check(AwakeLogic.TrayTip(true, end, now) == "Stay Awake: on until " + Shown(end.Value, "t"), "tray text for a set time");
             Check(AwakeLogic.TrayTip(true, end, now).Length <= 63, "tray text fits what Windows allows");
 
             // A set time that ends on another day says which day
             DateTime? endTomorrow = new DateTime(2026, 1, 3, 15, 0, 0);
             DateTime? endAfterMidnight = new DateTime(2026, 1, 3, 0, 10, 0);
-            Check(AwakeLogic.EndText(end.Value, now) == end.Value.ToString("t"), "an end later today shows the time only");
-            Check(AwakeLogic.EndText(endTomorrow.Value, now) == endTomorrow.Value.ToString("g"), "an end on another day shows the date and the time");
+            Check(AwakeLogic.EndText(end.Value, now) == Shown(end.Value, "t"), "an end later today shows the time only");
+            Check(AwakeLogic.EndText(endTomorrow.Value, now) == Shown(endTomorrow.Value, "g"), "an end on another day shows the date and the time");
             Check(AwakeLogic.EndText(endTomorrow.Value, now) != AwakeLogic.EndText(new DateTime(2026, 1, 2, 15, 0, 0), now), "3 PM tomorrow does not read as 3 PM today");
-            Check(AwakeLogic.EndText(endAfterMidnight.Value, new DateTime(2026, 1, 2, 23, 50, 0)) == endAfterMidnight.Value.ToString("g"), "an end just after midnight shows the date");
-            Check(AwakeLogic.ActiveDetail(AwakeLogic.ScreenOn, endTomorrow, now) == "PC and screen kept on. Until " + endTomorrow.Value.ToString("g") + ".", "the window says the day of an end on another day");
-            Check(AwakeLogic.TrayTip(true, endTomorrow, now) == "Stay Awake: on until " + endTomorrow.Value.ToString("g"), "the tray text says the day of an end on another day");
+            Check(AwakeLogic.EndText(endAfterMidnight.Value, new DateTime(2026, 1, 2, 23, 50, 0)) == Shown(endAfterMidnight.Value, "g"), "an end just after midnight shows the date");
+            Check(AwakeLogic.ActiveDetail(AwakeLogic.ScreenOn, endTomorrow, now) == "PC and screen kept on. Until " + Shown(endTomorrow.Value, "g") + ".", "the window says the day of an end on another day");
+            Check(AwakeLogic.TrayTip(true, endTomorrow, now) == "Stay Awake: on until " + Shown(endTomorrow.Value, "g"), "the tray text says the day of an end on another day");
             Check(AwakeLogic.TrayTip(true, endTomorrow, now).Length <= 63, "tray text with a date fits what Windows allows");
+
+            Check(!AwakeLogic.EndText(endTomorrow.Value, now).Contains(" ") && !AwakeLogic.EndText(new DateTime(2026, 1, 3, 15, 0, 0), now).Contains(" "),
+                "the date and the time of an end are never split over two lines");
+            Check(AwakeLogic.TrayTip(true, new DateTime(2026, 1, 3, 15, 0, 0), now).Length <= 63 && AwakeLogic.TrayTip(true, null, now).Length <= 63, "every tray text fits what Windows allows");
+
+            // What Windows is asked for
+            Check(AwakeLogic.ExecutionFlags(AwakeLogic.ScreenOn) == 0x80000003, "Keep screen on asks Windows to keep the PC and the screen on");
+            Check(AwakeLogic.ExecutionFlags(AwakeLogic.ScreenTimeout) == 0x80000001, "Turn off after normal time-out asks for the PC only");
+            Check(AwakeLogic.ExecutionFlags(AwakeLogic.ScreenOffNow) == 0x80000001, "Turn off now asks for the PC only");
+            Check(AwakeLogic.ReleaseFlags == 0x80000000, "Stop asks for nothing any more");
+
+            // The end of a set time
+            DateTime endUtc = new DateTime(2026, 1, 2, 15, 0, 0, DateTimeKind.Utc);
+            Check(!AwakeLogic.IsOver(endUtc, endUtc.AddSeconds(-1)), "a set time is not over one second before its end");
+            Check(AwakeLogic.IsOver(endUtc, endUtc), "a set time is over at its end");
+            Check(AwakeLogic.IsOver(endUtc, endUtc.AddHours(5)), "a set time is over when the PC wakes up after its end");
+            Check(!AwakeLogic.IsOver(null, endUtc.AddYears(5)), "until stopped is never over");
+
+            // A click on a dropdown right after its list closed
+            Check(AwakeLogic.ClosedJustNow(1000, 900), "a click 100 ms after the list closed is the click that closed it");
+            Check(!AwakeLogic.ClosedJustNow(1000, 700), "a click 300 ms later opens the list");
+            Check(!AwakeLogic.ClosedJustNow(unchecked(1000 + 25 * 24 * 3600 * 1000), 1000), "after 25 days without a click the list still opens");
+            Check(!AwakeLogic.ClosedJustNow(unchecked(1000 + 40 * 24 * 3600 * 1000), 1000), "after 40 days without a click the list still opens");
+            Check(AwakeLogic.ClosedJustNow(int.MinValue + 50, int.MaxValue - 50), "the guard still works when Windows' counter starts again");
+            Check(!AwakeLogic.ClosedJustNow(int.MinValue + 500, int.MaxValue - 50), "and it ends 250 ms later then too");
+
+            // The keys a duration field takes
+            Check(AwakeLogic.IsPlainDigit('0') && AwakeLogic.IsPlainDigit('9'), "0 to 9 can be typed in a duration field");
+            Check(!AwakeLogic.IsPlainDigit('\u0663') && !AwakeLogic.IsPlainDigit('\uFF13') && !AwakeLogic.IsPlainDigit('a') && !AwakeLogic.IsPlainDigit('-'),
+                "digits the field cannot read, letters and signs cannot be typed");
+            Check(AwakeLogic.TypedNumber("\u0663", 0, 59) == null, "a digit that cannot be typed changes nothing when pasted");
 
             // What is typed in a duration field
             Check(AwakeLogic.TypedNumber("5", 0, 59) == 5 && AwakeLogic.TypedNumber("59", 0, 59) == 59 && AwakeLogic.TypedNumber("0", 0, 59) == 0, "a number inside the range is taken as typed");
@@ -87,10 +124,10 @@ namespace StayAwake.Tests
                 && !AwakeLogic.TypedNumber("abc", 0, 59).HasValue && !AwakeLogic.TypedNumber("99999999999999999999", 0, 59).HasValue, "pasted text that is not a plain number keeps the value it had");
 
             // The end is kept in UTC and shown in local time
-            var endUtc = new DateTime(2026, 3, 29, 0, 30, 0, DateTimeKind.Utc);
-            Check(AwakeLogic.LocalEnd(endUtc).Value == endUtc.ToLocalTime() && AwakeLogic.LocalEnd(endUtc).Value.Kind == DateTimeKind.Local, "the end is shown in local time");
+            var setEnd = new DateTime(2026, 3, 29, 0, 30, 0, DateTimeKind.Utc);
+            Check(AwakeLogic.LocalEnd(setEnd).Value == setEnd.ToLocalTime() && AwakeLogic.LocalEnd(setEnd).Value.Kind == DateTimeKind.Local, "the end is shown in local time");
             Check(!AwakeLogic.LocalEnd(null).HasValue, "until stopped has no end to show");
-            Check(AwakeLogic.BigText(true, endUtc.AddMinutes(-90), endUtc.AddHours(-2), endUtc) == "1:30:00 left", "what is left is counted in UTC, so a clock change does not move it");
+            Check(AwakeLogic.BigText(true, setEnd.AddMinutes(-90), setEnd.AddHours(-2), setEnd) == "1:30:00 left", "what is left is counted in UTC, so a clock change does not move it");
 
             // "Restart to update" hands the running session to the new version
             var nowUtc = new DateTime(2026, 1, 2, 10, 0, 0, DateTimeKind.Utc);

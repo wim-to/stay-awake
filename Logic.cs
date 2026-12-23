@@ -65,10 +65,49 @@ namespace StayAwake
         }
 
         // When a set time ends, in local time: the time alone for an end later today, with the
-        // date in front for an end on another day (a set time can be up to 999 hours).
+        // date in front for an end on another day (a set time can be up to 999 hours). The spaces
+        // in it do not break, so a line never ends between the date and the time.
         public static string EndText(DateTime end, DateTime now)
         {
-            return end.ToString(end.Date == now.Date ? "t" : "g");
+            return end.ToString(end.Date == now.Date ? "t" : "g").Replace(' ', '\u00A0');
+        }
+
+        // What Windows is asked for while the app is on (SetThreadExecutionState): always
+        // "keep the PC awake, until told otherwise", and the screen too for "Keep screen on".
+        public const uint EsSystemRequired = 0x00000001;
+        public const uint EsDisplayRequired = 0x00000002;
+        public const uint EsContinuous = 0x80000000;
+
+        public static uint ExecutionFlags(int screen)
+        {
+            return EsContinuous | EsSystemRequired | (screen == ScreenOn ? EsDisplayRequired : 0);
+        }
+
+        // Stop and exit: nothing is asked any more, normal power settings apply.
+        public const uint ReleaseFlags = EsContinuous;
+
+        // A set time is over once its end is reached. Until stopped (no end) never is.
+        public static bool IsOver(DateTime? endUtc, DateTime nowUtc)
+        {
+            return endUtc.HasValue && nowUtc >= endUtc.Value;
+        }
+
+        // A click on a dropdown right after its list closed is the click that closed it. Both
+        // numbers are Environment.TickCount, which starts again from its lowest number after 49.7
+        // days: the difference is counted without a sign, so it stays right for an app that runs
+        // for weeks.
+        public const int ReopenGuardMs = 250;
+
+        public static bool ClosedJustNow(int nowTicks, int closedAtTicks)
+        {
+            return unchecked((uint)(nowTicks - closedAtTicks)) < ReopenGuardMs;
+        }
+
+        // The keys a duration field takes: 0 to 9 only. Other digits (Arabic-Indic, full-width)
+        // are not numbers to TypedNumber, so they are not typed either.
+        public static bool IsPlainDigit(char c)
+        {
+            return c >= '0' && c <= '9';
         }
 
         // The line under it while on. endTime and now are local time.

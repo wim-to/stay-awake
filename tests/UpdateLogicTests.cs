@@ -4,6 +4,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -38,6 +39,56 @@ namespace StayAwake.Tests
                 { "html_url", "https://github.com/wim-to/stay-awake/releases/tag/" + tag },
                 { "assets", new object[] { asset } },
             };
+        }
+
+        private static Dictionary<string, object> Sized(Dictionary<string, object> release, object size)
+        {
+            ((Dictionary<string, object>)((object[])release["assets"])[0])["size"] = size;
+            return release;
+        }
+
+        private static string Read(string path) { return Encoding.UTF8.GetString(File.ReadAllBytes(path)); }
+
+        // The file steps of an update, in a folder of their own: the download is saved as
+        // "<app>.new" and installing swaps it in, with the previous app kept as "<app>.old".
+        private static void FileTests(byte[] update, string hex)
+        {
+            string folder = Path.Combine(Path.GetTempPath(), "stay-awake-tests-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(folder);
+            var log = new List<string>();
+            try
+            {
+                string app = Path.Combine(folder, "Stay Awake.exe");
+                File.WriteAllText(app, "old version");
+
+                Check(!UpdateFiles.Swap(app, hex, log.Add) && Read(app) == "old version", "without a downloaded update nothing is installed");
+
+                Check(!UpdateFiles.SaveVerified(app, Encoding.UTF8.GetBytes("changed"), hex, log.Add) && !File.Exists(app + ".new"),
+                    "a download with the wrong checksum is not saved");
+                Check(UpdateFiles.SaveVerified(app, update, hex, log.Add) && File.Exists(app + ".new") && Read(app) == "old version",
+                    "a download with the right checksum is saved next to the app, which stays as it is");
+
+                File.WriteAllText(app + ".new", "changed on disk");
+                Check(!UpdateFiles.Swap(app, hex, log.Add) && Read(app) == "old version" && !File.Exists(app + ".new"),
+                    "an update that was changed on disk is not installed and is removed");
+
+                UpdateFiles.SaveVerified(app, update, hex, log.Add);
+                File.WriteAllText(app + ".old", "left over");
+                Check(UpdateFiles.Swap(app, hex, log.Add), "a saved update is installed");
+                Check(UpdateLogic.HashMatches(File.ReadAllBytes(app), hex), "after installing, the app is the new version");
+                Check(Read(app + ".old") == "old version" && !File.Exists(app + ".new"), "the previous version is kept aside and the download is used up");
+
+                UpdateFiles.CleanUp(app);
+                Check(!File.Exists(app + ".old") && !File.Exists(app + ".new") && File.Exists(app), "the next start removes what the update left behind, not the app");
+
+                string locked = Path.Combine(folder, "missing", "Stay Awake.exe");
+                Check(!UpdateFiles.SaveVerified(locked, update, hex, log.Add), "a folder that cannot be written to gives no saved update");
+                Check(log.Count >= 3, "each refusal is written to the log");
+            }
+            finally
+            {
+                try { Directory.Delete(folder, true); } catch (Exception) { }
+            }
         }
 
         private static int Main()
@@ -82,9 +133,27 @@ namespace StayAwake.Tests
             Check(UpdateLogic.ReadRelease(Release("v1.3.0", "Stay-Awake.exe", url, "SHA256:" + hex)) == null, "the checksum must be written as sha256:");
             Check(UpdateLogic.ParseTag("V1.2.3") == null, "a tag with a capital V is not a version");
 
+            Check(UpdateLogic.ReadRelease(Release("v1.3.0", "Stay-Awake.exe", url, "sha256:" + hex.Substring(1))) == null, "refuses a checksum that is too short");
+            Check(UpdateLogic.ParseTag("v1.2.1234567") == null, "a number of more than 6 digits is not a version");
+            var foreignPage = Release("v1.3.0", "Stay-Awake.exe", url, "sha256:" + hex);
+            foreignPage["html_url"] = "https://example.com/wim-to/stay-awake/releases/tag/v1.3.0";
+            Check(UpdateLogic.ReadRelease(foreignPage).PageUrl == "https://github.com/wim-to/stay-awake/releases/latest", "a release page anywhere else is replaced by this repository's own");
+            var localPage = Release("v1.3.0", "Stay-Awake.exe", url, "sha256:" + hex);
+            localPage["html_url"] = "C:\\Windows\\System32\\calc.exe";
+            Check(UpdateLogic.ReadRelease(localPage).PageUrl.StartsWith("https://github.com/wim-to/stay-awake/releases/"), "the Download button can only open this repository's release pages");
+
+            // Size
+            Check(UpdateLogic.ReadRelease(Sized(Release("v1.3.0", "Stay-Awake.exe", url, "sha256:" + hex), 123392)) != null, "a file of the app's size is taken");
+            Check(UpdateLogic.ReadRelease(Sized(Release("v1.3.0", "Stay-Awake.exe", url, "sha256:" + hex), 500 * 1024 * 1024)) == null, "a file of 500 MB is not downloaded");
+            Check(UpdateLogic.ReadRelease(Sized(Release("v1.3.0", "Stay-Awake.exe", url, "sha256:" + hex), 3000000000L)) == null, "a file of 3 GB is not downloaded");
+            Check(UpdateLogic.ReadRelease(Sized(Release("v1.3.0", "Stay-Awake.exe", url, "sha256:" + hex), 0)) == null, "an empty file is not downloaded");
+            Check(UpdateLogic.ReadRelease(Sized(Release("v1.3.0", "Stay-Awake.exe", url, "sha256:" + hex), "big")) == null, "a size that is not a number is refused");
+
             // Checksum
             Check(UpdateLogic.HashMatches(exe, hex), "a download with the right checksum is accepted");
             Check(!UpdateLogic.HashMatches(Encoding.UTF8.GetBytes("changed"), hex), "a changed download is refused");
+
+            FileTests(exe, hex);
 
             Console.WriteLine(failures == 0 ? "All tests passed." : failures + " test(s) failed.");
             return failures == 0 ? 0 : 1;
