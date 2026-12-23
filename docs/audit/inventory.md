@@ -35,3 +35,10 @@ Check 30 s after start and every 6 h; stops once a newer version is ready.
 - `build.yml` (push main, PRs): contents read only; builds, tests, screenshots, uploads artifacts, prints the screenshot zip as base64 in the log.
 - `release.yml`: manual (workflow_dispatch, on main only) or `release: published`; `permissions: contents: read` for the workflow, `contents: write` only on the `publish` job. Credential: `github.token`. Inputs go through `env:` (no shell injection). Actions used: `actions/checkout@v7`, `upload-artifact@v7`, `download-artifact@v8` (tags, not SHAs).
 - No other env vars or secrets.
+
+## Added 2026-12-23
+- Windows events the app listens to: `SystemEvents.UserPreferenceChanged` (colours), `PowerModeChanged` (on wake the request to stay awake is made again) and `TimeChanged` (the end time is shown in the new time zone). All three are let go when the window closes.
+- Update files are handled by `UpdateFiles` (Updater.cs): `SaveVerified`, `Swap`, `CleanUp`. A download is refused before it starts when the listed size is not between 1 byte and 20 MB.
+- `[assembly: DefaultDllImportSearchPaths(System32)]`: kernel32, user32 and dwmapi are loaded from the Windows folder only.
+- `release.yml`: the plan job may read Actions runs (`actions: read`) to check that Build passed on the commit; a release published by hand must have its tag on main. `build.yml` no longer keeps its token in the checkout.
+- Other ways in were looked for and not found: no file open or drop, no links the app answers to, no web view, no pipe or socket.

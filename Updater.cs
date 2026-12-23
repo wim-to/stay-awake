@@ -36,6 +36,8 @@ namespace StayAwake
         public const string AssetName = "Stay-Awake.exe";
         public const int FirstCheckMs = 30 * 1000;
         public const int CheckEveryMs = 6 * 60 * 60 * 1000;
+        // The app is about 0.1 MB. A release file far bigger than that is not downloaded.
+        public const long MaxDownloadBytes = 20 * 1024 * 1024;
 
         // "v1.2.3" or "1.2.3" to a version; anything else is null.
         public static Version ParseTag(string tag)
@@ -68,7 +70,7 @@ namespace StayAwake
         }
 
         // Reads GitHub's "latest release" answer. Null unless it has the installer file with a
-        // SHA-256 checksum, downloaded from github.com over https.
+        // SHA-256 checksum, downloaded from github.com over https, of a size the app can be.
         public static ReleaseInfo ReadRelease(IDictionary<string, object> json)
         {
             if (json == null) return null;
@@ -86,11 +88,24 @@ namespace StayAwake
                 if (digest == null || !digest.StartsWith("sha256:", StringComparison.Ordinal)) return null;
                 string hex = digest.Substring("sha256:".Length).ToLowerInvariant();
                 if (hex.Length != 64) return null;
+                if (!SizeAllowed(Get(asset, "size"))) return null;
                 string page = Str(json, "html_url");
                 if (page == null || !page.StartsWith("https://github.com/" + Repository + "/releases/", StringComparison.Ordinal)) page = "https://github.com/" + Repository + "/releases/latest";
                 return new ReleaseInfo { Version = version, DownloadUrl = url, Sha256 = hex, PageUrl = page };
             }
             return null;
+        }
+
+        // The size GitHub lists for the file. A release without one is still taken: the checksum
+        // decides what is installed, the size only keeps a huge file from being downloaded.
+        public static bool SizeAllowed(object size)
+        {
+            if (size == null) return true;
+            long bytes;
+            if (size is int) bytes = (int)size;
+            else if (size is long) bytes = (long)size;
+            else return false;
+            return bytes > 0 && bytes <= MaxDownloadBytes;
         }
 
         public static bool HashMatches(byte[] data, string sha256Hex)
@@ -131,6 +146,82 @@ namespace StayAwake
         }
     }
 
+    // The file steps of an update, on the paths they are given, so tests/UpdateLogicTests.cs can
+    // run them in a folder of its own.
+    internal static class UpdateFiles
+    {
+        // Installs "<app>.new" as the app: the running app is renamed to "<app>.old" (Windows
+        // allows renaming a running program) and the new file gets the app's name. False, with
+        // the app left as it was, when the new file is missing, no longer matches its checksum
+        // or cannot be moved.
+        public static bool Swap(string exePath, string sha256Hex, Action<string> log)
+        {
+            string newPath = exePath + ".new", oldPath = exePath + ".old";
+            if (!File.Exists(newPath)) return false;
+            try
+            {
+                // The file has been on disk since the download: check it again before it becomes the app.
+                if (!UpdateLogic.HashMatches(File.ReadAllBytes(newPath), sha256Hex))
+                {
+                    log("The saved update no longer matches its checksum; it is not installed");
+                    TryDelete(newPath);
+                    return false;
+                }
+                TryDelete(oldPath);
+                File.Move(exePath, oldPath);
+                try { File.Move(newPath, exePath); }
+                catch
+                {
+                    try { File.Move(oldPath, exePath); }
+                    catch (Exception e) { log("Could not put the app back after a failed update; it is now at " + oldPath + ": " + e.Message); }
+                    throw;
+                }
+                return true;
+            }
+            catch (Exception e)
+            {
+                log("Could not install the update: " + e.Message);
+                return false;
+            }
+        }
+
+        // Saves a download as "<app>.new", but only when it matches its checksum. False when it
+        // does not match or cannot be written; nothing is left behind then.
+        public static bool SaveVerified(string exePath, byte[] data, string sha256Hex, Action<string> log)
+        {
+            string newPath = exePath + ".new";
+            if (!UpdateLogic.HashMatches(data, sha256Hex))
+            {
+                log("Update download did not match its checksum");
+                TryDelete(newPath);
+                return false;
+            }
+            try
+            {
+                File.WriteAllBytes(newPath, data);
+                return true;
+            }
+            catch (Exception e)
+            {
+                log("Could not save the update next to the app: " + e.Message);
+                TryDelete(newPath);
+                return false;
+            }
+        }
+
+        // Left over from the previous update.
+        public static void CleanUp(string exePath)
+        {
+            TryDelete(exePath + ".old");
+            UpdateFiles.TryDelete(exePath + ".new");
+        }
+
+        public static void TryDelete(string path)
+        {
+            try { if (File.Exists(path)) File.Delete(path); } catch { }
+        }
+    }
+
     // Checks, downloads and installs. The new version is saved next to the app as
     // "<app>.exe.new"; installing renames the running app to "<app>.exe.old" (Windows allows
     // renaming a running program) and the new file to the app's name.
@@ -156,9 +247,7 @@ namespace StayAwake
 
         public void Start()
         {
-            // Left over from the previous update.
-            TryDelete(exePath + ".old");
-            TryDelete(exePath + ".new");
+            UpdateFiles.CleanUp(exePath);
             if (!UpdateLogic.UpdatesEnabled(current)) return;
 
             firstTimer = new System.Windows.Forms.Timer { Interval = UpdateLogic.FirstCheckMs };
@@ -168,8 +257,6 @@ namespace StayAwake
             everyTimer.Tick += delegate { Check(); };
             everyTimer.Start();
         }
-
-        public bool IsReady { get { return ready != null; } }
 
         // Downloads in the background; tells the window on its own thread when it is ready. Once
         // the window knows about a newer version, nothing is checked or downloaded again in this run.
@@ -190,9 +277,9 @@ namespace StayAwake
                     {
                         byte[] data;
                         using (var web = NewClient()) data = web.DownloadData(info.DownloadUrl);
-                        if (!UpdateLogic.HashMatches(data, info.Sha256)) { TryDelete(exePath + ".new"); Log("Update download did not match its checksum"); return; }
-                        try { File.WriteAllBytes(exePath + ".new", data); }
-                        catch (Exception e) { Log("Could not save the update next to the app: " + e.Message); TryDelete(exePath + ".new"); saved = false; }
+                        // A download that does not match, or a file that is held by something
+                        // else for a moment: nothing is offered, and the next check tries again.
+                        if (!UpdateFiles.SaveVerified(exePath, data, info.Sha256, Log)) return;
                     }
                     owner.BeginInvoke(new Action(delegate
                     {
@@ -205,7 +292,7 @@ namespace StayAwake
                 {
                     // Offline or GitHub unreachable: the next check tries again.
                     Log("Update check failed: " + e.Message);
-                    TryDelete(exePath + ".new");
+                    UpdateFiles.TryDelete(exePath + ".new");
                 }
                 finally
                 {
@@ -253,34 +340,9 @@ namespace StayAwake
 
         private bool Swap()
         {
-            string newPath = exePath + ".new", oldPath = exePath + ".old";
-            if (!File.Exists(newPath)) return false;
-            try
-            {
-                // The file has been on disk since the download: check it again before it becomes the app.
-                if (!UpdateLogic.HashMatches(File.ReadAllBytes(newPath), ready.Sha256))
-                {
-                    Log("The saved update no longer matches its checksum; it is not installed");
-                    TryDelete(newPath);
-                    return false;
-                }
-                TryDelete(oldPath);
-                File.Move(exePath, oldPath);
-                try { File.Move(newPath, exePath); }
-                catch
-                {
-                    try { File.Move(oldPath, exePath); }
-                    catch (Exception e) { Log("Could not put the app back after a failed update; it is now at " + oldPath + ": " + e.Message); }
-                    throw;
-                }
-                installed = true;
-                return true;
-            }
-            catch (Exception e)
-            {
-                Log("Could not install the update: " + e.Message);
-                return false;
-            }
+            if (!UpdateFiles.Swap(exePath, ready.Sha256, Log)) return false;
+            installed = true;
+            return true;
         }
 
         public void OpenReleasePage()
@@ -321,11 +383,6 @@ namespace StayAwake
                 Log("Cannot save an update next to the app: " + e.Message);
                 return false;
             }
-        }
-
-        private static void TryDelete(string path)
-        {
-            try { if (File.Exists(path)) File.Delete(path); } catch { }
         }
 
         private static void Log(string message)

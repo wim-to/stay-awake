@@ -1,60 +1,65 @@
-Full audit of Stay Awake. First audit 2026-12-04, second audit 2026-12-15, third audit 2026-12-21 (this file is updated in place). Areas: functional bugs, visual bugs and wording, architecture, account and data security.
+Full audit of Stay Awake, fourth round, 2026-12-23 (earlier rounds: 2026-12-04, 2026-12-15, 2026-12-21; their findings are in `docs/audit/findings.md`). Areas: functional bugs, looks and wording, structure and tests, security, speed. One round, four independent reviewers, every finding checked again, then a second hostile review of the changes.
 
-# Counts
+# Counts (this round)
 
-| Severity | Found | Fixed | Open or proposal |
+| Severity | Found | Fixed | Open, proposal or won't fix |
 | --- | --- | --- | --- |
 | Critical | 0 | 0 | 0 |
-| High | 0 | 0 | 0 |
-| Medium | 6 | 5 | 1 |
-| Low | 9 | 6 | 3 |
+| High (suspected, could not be tried) | 1 | 1 | 0 |
+| Medium | 7 | 7 | 0 |
+| Low | 20 | 12 | 8 |
+
+Still open from earlier rounds: S-1, S-2, S-3 and R-1 (all looked at again, none Critical or High).
 
 # Findings
 
-Details of each finding (what happens, how it is reached, evidence) are in `docs/audit/findings.md`.
+Details are in `docs/audit/findings.md`, "Fourth audit".
 
-| Id | Title | Severity | Evidence | Status | Note |
-| --- | --- | --- | --- | --- | --- |
-| B-1 | Typing more than 59 in the Minutes field kept only the first digit ("90" ran for 9 minutes) | Medium | CONFIRMED | **FIXED** | 90 now counts as 59, as in a standard Windows number field |
-| R-1 | Copies of version 2.2.1 or older cannot update themselves since the repository moved to wim-to | Medium | CONFIRMED in the old code | **OPEN** | Cannot be fixed in a new version: one manual download on each PC that still has 2.2.1 or older |
-| S-4 | "Until 3:15 PM" had no date for a set time that ends on another day | Low | CONFIRMED | **FIXED** | The window and the tray text show the date when the end is not today |
-| S-5 | After "Restart" the "On for ..." time started again from 0 and the Duration fields showed 1 h 0 min | Low | CONFIRMED | **FIXED** | The start is handed on to the new version |
-| U-1 | The tray icon said "idle", "active" and "(unlimited)" where the window says "Off", "On" and "Until stopped" | Low | CONFIRMED | **FIXED** | One set of words |
-| S-1 | Update trust is "whoever can publish a release", no code signature; digest comes from the same API answer | Low | SUSPECTED (design limit, documented as unsigned) | **OPEN** | See proposals |
-| S-2 | Small time gap between the final hash check and the move into place | Low | CONFIRMED (code), exploitable only if the folder is writable by another account | **OPEN** | Not reachable in the documented install folder |
-| S-3 | Install is two renames; if the process is killed between them the app file is missing | Low | SUSPECTED | **OPEN** | The fix (`File.Replace` on a running program) cannot be tried without a Windows PC |
-| B-2 | Restarting to update while Off turned keeping awake on by itself when "Start automatically when opened" was on (the same after a set time that ended during the restart) | Medium | CONFIRMED | **FIXED** | |
-| B-3 | "Turn off now": pressing Stop within 0.7 seconds after Start still turned the screen off | Low | CONFIRMED | **FIXED** | |
-| V-1 | Windows contrast themes were ignored: the window kept its own light or dark colours | Medium | CONFIRMED | **FIXED** | |
-| V-2 | A window that grew (Duration row, update notice) could end below the bottom of a small or strongly scaled screen | Medium | CONFIRMED | **FIXED** | |
-| V-3 | The keyboard focus ring touched the word "Off" of a switch | Low | CONFIRMED | **FIXED** | |
-| G-1 | No way to open the app at Windows sign-in, so "Start automatically when opened" still needed a person to open it | Medium | CONFIRMED | **ADDED** | |
-| G-2 | The tray icon only reacted to a double-click; Windows 11 tray icons open with one click | Low | CONFIRMED | **ADDED** | |
+| Id | Title | Severity | Evidence | Status |
+| --- | --- | --- | --- | --- |
+| D-1 | After about 25 days without restarting Windows, the two dropdowns stop reacting to clicks | Medium | CONFIRMED | **FIXED** |
+| D-2 | Every thin line was drawn 2 px wide at half strength | Medium | CONFIRMED | **FIXED** |
+| D-3 | Words in an open list sat too high in their row | Medium | CONFIRMED | **FIXED** |
+| D-16 | A release published by hand could be built from a commit that is not on main | Medium | CONFIRMED | **FIXED** |
+| D-17 | A release could start while the build of that commit was red or still running | Medium | CONFIRMED | **FIXED** |
+| D-18 | No check that Windows is really asked to stay awake, that a set time ends, how the window closes, or the file steps of an update | Medium | CONFIRMED | **FIXED** |
+| D-20 | Found by the second review: the fix for D-2 made the line under a field and the edge of an On switch faint | Medium | CONFIRMED | **FIXED** |
+| D-8 | After a sleep started by hand, the request to stay awake may be gone on wake | High if it happens | SUSPECTED | **FIXED** as a precaution |
+| D-4 to D-7, D-9 to D-15, D-19 | Twelve small ones: list highlight cut off, date and time breaking over two lines, Alt+F4 on a dropdown, screen reader not told a list opened, time zone change, a failed write of an update, foreign digits, the start-on-open switch, library search path, download size limit, build token, unused code | Low | CONFIRMED | **FIXED** |
+| O-1 to O-5 | Window grows 16 px on Start; black accent bar 2.9:1; status change not announced to a screen reader; polite close request ignored while on after closing to the tray; list a few pixels narrower than its field | Low | CONFIRMED | **OPEN** |
+| O-6 | A failed update leaves no trace the owner can read | Low | CONFIRMED | **PROPOSAL** |
+| W-1, W-2 | Actions pinned by tag; TLS version left to Windows | Low | CONFIRMED | **WON'T FIX** (reasons in findings.md) |
+| S-1 | An update is trusted because it is a release of the repository; the exe has no signature | Low | design limit | **OPEN**, see proposals |
+| S-2, S-3 | Gap between the last check and the move; two renames instead of one step | Low | code | **OPEN** |
+| R-1 | Copies of 2.2.1 or older cannot update themselves since the move to wim-to | Medium | CONFIRMED in the old code | **OPEN**: one manual download per PC |
 
 # Proposals (the owner decides)
 
-- **Code signing (S-1).** Sign `Stay-Awake.exe` and let the updater check the signature. It removes the SmartScreen warning and makes an update depend on more than the GitHub account. It needs a paid certificate and a secret in the release workflow.
-- **Remember the last choices.** The app always opens with "Until stopped" and "Keep screen on". Remembering the last duration and screen choice saves clicks, but it also changes what "Start automatically when opened" does.
+- **Make an update depend on more than the GitHub account (S-1).** Either a code-signing certificate (paid, also removes the SmartScreen warning), or a free signature: the release signs the exe with a private key kept as a repository secret and the app checks it with the public key built in. Until then, the protection is the account: two-step sign-in on both GitHub accounts, a rule that protects `main` and the `v*` tags, and immutable releases switched on.
+- **A small log file for failed updates (O-6)**, so "it did not update" can be answered.
+- **A check after each release** that the published file's checksum is the one the app will see, and that the previous version accepts it.
+- **Announce status changes to screen readers (O-3).**
 
 # Visual pass
 
-2026-12-21: the window was run on Linux (Mono with Xvfb) and looked at in every state, also with contrast theme colours and on a small screen: V-1, V-2 and V-3 came out of that. 2026-12-15: the window was not run on Linux. The look was checked by reading the drawing code and the tested colour pairs, and with the pictures the Windows runner takes on every build (light and dark: off, on, a set time, the open lists, the update notice, the switch, and now a session carried on after Restart). Nothing to report beyond U-1.
+Every picture GitHub's Windows machine takes (light and dark: off, on, a set time, both open lists, keyboard focus, the update notice, the switches, a contrast theme, a session carried on, the second start) was looked at and measured before and after. D-2, D-3, D-4 and D-20 came from pixels in those pictures. Not seen: scaling above 100 %, a small screen, the tray menu, the "Download" notice, a contrast theme while on.
 
 # Verified sound
 
-See `docs/audit/findings.md`, "Verified sound". In short: the download check (HTTPS, fixed repository, SHA-256 before saving and again before installing), the single running copy, the release of the power request on Stop, on the end of a set time, on exit and on a crash, the arguments a restart hands on, the workflows' permissions, and no secrets or personal data anywhere.
+See `docs/audit/findings.md`, "Verified sound, 2026-12-23": what Windows is asked for (now checked in Windows' own list), the ways the window closes, the file steps of an update, the download checks, the workflows, no secrets in the history, no account or sync.
 
 # Residual risks
 
-- The exe is not code-signed (S-1, in the README).
-- The swap of the files, the download and the controls have no unit tests; the click-through in CI covers the window.
-- "Turn off now" on a laptop with Modern Standby on battery was not tried. Windows can end requests to stay awake there (README, "Laptops on battery").
+- The exe is not code-signed (S-1).
+- gitleaks and Semgrep could not run in this session; the git history was searched by hand and zizmor ran on the workflows.
+- Never tried on a real PC this round: sleep and wake (D-8), a laptop on battery, scaling of 150 to 200 %, a real update from the previous release.
+- Settings that live only on GitHub (who may push, tag rules, two-step sign-in) cannot be read from the repository.
 
 # Gates, baseline and final
 
-| Gate | Baseline (main) | Final (this branch) |
+| Gate | Baseline (main, dffca30) | Final (this branch) |
 | --- | --- | --- |
-| Update logic tests | 26 passed | 26 passed |
-| Window logic tests | 184 passed | 231 passed |
+| Update logic tests | 26 passed | 45 passed |
+| Window logic tests | 231 passed | 250 passed |
 | Whole app compiles (C# 5) | yes | yes |
-| Build, tests and click-through on Windows | green (CI) | CI on the pull request |
+| Build, tests and click-through on Windows | green | green |
