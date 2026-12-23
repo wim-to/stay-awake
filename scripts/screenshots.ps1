@@ -265,6 +265,21 @@ function Count-CrispCardEdges([string]$picture, [string]$app, [string]$stroke, [
     return $rows
 }
 
+# The longest unbroken horizontal run of one exact colour in a picture.
+function Longest-Run([string]$picture, [string]$color) {
+    $bmp = New-Object System.Drawing.Bitmap (Join-Path $OutDir $picture)
+    $c = [System.Drawing.ColorTranslator]::FromHtml($color).ToArgb()
+    $best = 0
+    for ($y = 0; $y -lt $bmp.Height; $y++) {
+        $run = 0
+        for ($x = 0; $x -lt $bmp.Width; $x++) {
+            if ($bmp.GetPixel($x, $y).ToArgb() -eq $c) { $run++; if ($run -gt $best) { $best = $run } } else { $run = 0 }
+        }
+    }
+    $bmp.Dispose()
+    return $best
+}
+
 function Is-Checked([IntPtr]$control) { return ([Acc]::State($control) -band [Acc]::StateChecked) -ne 0 }
 function Has-Focus([IntPtr]$control) { return ([Acc]::State($control) -band [Acc]::StateFocused) -ne 0 }
 
@@ -311,6 +326,9 @@ foreach ($mode in 'light', 'dark') {
     Click-Choice $h $p.Id 'Turn off after normal time-out' $mode "window-$mode-screen-list.png"
     Expect ([Acc]::Value($screen) -eq 'Turn off after normal time-out') "$mode`: choosing a screen option from the list works"
     Shot $h "window-$mode-set-time.png"
+    # The line under the Hours and Minutes fields is drawn in its own, strong colour.
+    $under = Longest-Run "window-$mode-set-time.png" $(if ($mode -eq 'light') { '#5C5C5C' } else { '#C8C8C8' })
+    Expect ($under -ge 40) "$mode`: the line under the number fields has its full colour ($under px)"
 
     # 4. Start with a set time: the countdown.
     Click-Control $h (Find-Control $h 'Start' $mode)

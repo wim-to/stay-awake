@@ -1,5 +1,17 @@
 # Baseline (stay-awake)
 
+## Audit of 2026-12-23
+
+| Gate | Baseline (main, dffca30) | Final (this branch) |
+| --- | --- | --- |
+| `tests/UpdateLogicTests.cs` | 26 passed, 0 failed | 45 passed, 0 failed |
+| `tests/LogicTests.cs` | 231 passed, 0 failed | 250 passed, 0 failed |
+| Whole app compiles (C# 5) | yes | yes |
+| Build, tests, click-through and pictures on Windows | green on main (CI) | green on the branch (run 51280385369), then again on the pull request |
+
+- Run locally on Linux with Mono (`mcs -langversion:5`), as before. The window itself ran only on GitHub's Windows machine.
+- zizmor 1.33.1 ran on the workflows. gitleaks and Semgrep could not be used in this session.
+
 ## Audit of 2026-12-21
 
 | Gate | Baseline (main, 5646c09) | Final (this branch) |

@@ -1,6 +1,6 @@
 # Findings (stay-awake)
 
-Audits of 2026-12-04, 2026-12-15 and 2026-12-21. Line numbers in the older entries are from the audit that wrote them. No Critical or High findings. The updater verifies what it claims to (HTTPS, fixed repository, SHA-256, re-check before install).
+Audits of 2026-12-04, 2026-12-15, 2026-12-21 and 2026-12-23 (the newest is the section "Fourth audit" below the table). Line numbers in the older entries are from the audit that wrote them. No Critical or High findings. The updater verifies what it claims to (HTTPS, fixed repository, SHA-256, re-check before install).
 
 | id | area | title | severity | evidence | status | where |
 |---|---|---|---|---|---|---|
@@ -19,6 +19,68 @@ Audits of 2026-12-04, 2026-12-15 and 2026-12-21. Line numbers in the older entri
 | V-3 | visual | The keyboard focus ring touched the word "Off" of a switch | Low | CONFIRMED (picture) | FIXED 2026-12-21 | Stay Awake.cs `FluentSwitch` |
 | G-1 | missing feature | No way to open the app at Windows sign-in, so "Start automatically when opened" still needed a person to open it | Medium | CONFIRMED | ADDED 2026-12-21 | Stay Awake.cs `SignInStart` |
 | G-2 | missing feature | The tray icon only reacted to a double-click; Windows 11 tray icons open with one click | Low | CONFIRMED | ADDED 2026-12-21 | Stay Awake.cs, tray |
+
+
+## Fourth audit, 2026-12-23
+
+One round with four independent reviewers (bugs, security, looks and wording, structure and tests), each finding checked again against the code. The code was read before the earlier findings. No Critical finding and no confirmed High one. Ids start with `D-` so they do not clash with the earlier rounds.
+
+| id | area | title | severity | evidence | status | where |
+|---|---|---|---|---|---|---|
+| D-1 | functional | After about 25 days without restarting Windows, a click on "Keep awake" or "Screen" does nothing for the next 25 days | Medium | CONFIRMED (failing test first) | FIXED | Logic.cs `ClosedJustNow`, Stay Awake.cs (FluentDropdown) |
+| D-2 | visual | Every 1 px line (cards, buttons, fields, switch) was drawn 2 px wide at half strength; the outline of an Off switch reached 2.2:1 and contrast themes got grey lines | Medium | CONFIRMED (pixels measured in the CI pictures) | FIXED | Stay Awake.cs `Theme.Smooth` |
+| D-3 | visual | The words in an open list sat about 5 px above the middle of their row | Medium | CONFIRMED (CI pictures) | FIXED | Stay Awake.cs (FluentMenuRenderer) |
+| D-4 | visual | The highlight of a list row was cut off at the right | Low | CONFIRMED (CI pictures) | FIXED | Stay Awake.cs (FluentMenuRenderer) |
+| D-5 | visual | "Until 12/24/2026 3:15 PM" could break between the date, the time and "PM" | Low | CONFIRMED | FIXED | Logic.cs `EndText` |
+| D-6 | functional | Alt+F4 with a dropdown in focus opened its list where it should close the window | Low | CONFIRMED (click-through step) | FIXED | Stay Awake.cs (FluentDropdown.OnKeyDown) |
+| D-7 | accessibility | A screen reader was not told that a dropdown opened or closed | Low | CONFIRMED (code) | FIXED | Stay Awake.cs `NotifyExpanded` |
+| D-8 | functional | After the PC was put to sleep by hand and woke up, the request to stay awake may no longer count | High if it happens | SUSPECTED (cannot be tried without a real PC) | FIXED as a precaution | Stay Awake.cs (PowerModeChanged) |
+| D-9 | functional | After a change of time zone or clock while the app runs, "Until ..." kept the old zone | Low | CONFIRMED (code) | FIXED | Stay Awake.cs (TimeChanged) |
+| D-10 | functional | One failed write of the update turned "Restart to update" into "Download" for good | Low | CONFIRMED (failing test first) | FIXED | Updater.cs `Check`, `UpdateFiles.SaveVerified` |
+| D-11 | functional | Digits of other scripts (Arabic-Indic and so on) could be typed in Hours and Minutes | Low | CONFIRMED (failing test first) | FIXED | Logic.cs `IsPlainDigit` |
+| D-12 | functional | "Start automatically when opened" could show On while the registry write had failed | Low | CONFIRMED (code) | FIXED | Stay Awake.cs |
+| D-13 | security | Windows libraries were looked up along the default search path | Low | CONFIRMED (code) | FIXED | Stay Awake.cs (assembly attribute) |
+| D-14 | security | The update download had no size limit | Low | CONFIRMED (failing test first) | FIXED (20 MB) | Updater.cs `SizeAllowed` |
+| D-15 | CI | The build left its GitHub token in the checkout's git settings | Low | CONFIRMED (zizmor) | FIXED | build.yml |
+| D-16 | CI | A release published by hand was built from whatever commit its tag points to, also one that is not on main | Medium | CONFIRMED (code) | FIXED | release.yml |
+| D-17 | CI | The Release workflow could start while the build of that commit was red or still running | Medium | CONFIRMED (code) | FIXED | release.yml |
+| D-18 | tests | Nothing checked that Windows is really asked to stay awake, that a set time ends, how the window closes, or the file steps of an update | Medium | CONFIRMED | FIXED | scripts/screenshots.ps1, tests/ |
+| D-19 | structure | Unused code (`Theme.Mix`, `Updater.IsReady`) | Low | CONFIRMED | FIXED | Stay Awake.cs, Updater.cs |
+| D-20 | visual | The second review found that D-2 made the line under a field and the edge of an On switch half strength | Medium | CONFIRMED (pixels measured in the CI pictures) | FIXED | Stay Awake.cs, check in scripts/screenshots.ps1 |
+| O-1 | visual | The window grows 16 px when Start is pressed (the status gets a second line) | Low | CONFIRMED | OPEN (a design choice) | Stay Awake.cs |
+| O-2 | visual | With black as Windows accent colour the selection bar in a list has 2.9:1 against the highlight | Low | CONFIRMED (calculated) | OPEN | Logic.cs |
+| O-3 | accessibility | A screen reader does not announce "On for ..." or "Off" when the status changes | Low | CONFIRMED (code) | OPEN | Stay Awake.cs |
+| O-4 | functional | After the window was once closed to the tray, a polite close request from another program is ignored while on | Low | CONFIRMED (code) | OPEN | Stay Awake.cs (OnFormClosing) |
+| O-5 | visual | An open list is a few pixels narrower than its field | Low | CONFIRMED (CI pictures) | OPEN | Stay Awake.cs |
+| O-6 | structure | When an update fails, the reason is only written to the debug trace, which nobody sees | Low | CONFIRMED | PROPOSAL | Updater.cs |
+| W-1 | CI | GitHub's own actions are pinned by version tag, not by commit | Low | CONFIRMED (zizmor) | WON'T FIX: only first-party actions, and stale pins without Dependabot would break the build for an owner who is not a developer | workflows |
+| W-2 | security | TLS version is left to the .NET Framework (1.2 switched on, 1.3 not named) | Low | CONFIRMED (code) | WON'T FIX: naming TLS 1.3 throws on older frameworks; Windows picks the best one | Updater.cs |
+
+Earlier findings looked at again: S-1 (no code signature), S-2 (gap between check and move), S-3 (two renames) and R-1 (copies up to 2.2.1 still look at `wimvdon/stay-awake`) are unchanged and still open. None of them is Critical or High now.
+
+### D-1 in detail
+The dropdown remembers when its list closed, so the click that closes the list does not open it again. It compared `Environment.TickCount` values as signed numbers. That counter turns negative after 24.9 days of Windows uptime, and from then on "closed less than 250 ms ago" was true for every click. Now the difference is taken as an unsigned number (`AwakeLogic.ClosedJustNow`), with tests at 25 and 40 days and across the point where the counter starts again. The old expression fails those tests.
+
+### D-2 and D-20 in detail
+Lines were drawn at x + 0.5 with smoothing on and GDI+'s default pixel offset, which puts such a line across two pixels at half strength each. `Theme.Smooth` now sets `PixelOffsetMode.Half`, so the line lands on one pixel in its own colour. The click-through counts the rows where the edge of a card is one pixel of exactly the stroke colour (200 rows in light, 276 in dark; it needs 150). The second review then measured that the bottom line of a field (drawn by filling the outline shape inside a clip) and the top and bottom rows of an On switch had become half strength. Those fills now use a shape on whole pixels, and the click-through checks that the line under the number fields has its full colour.
+
+### D-8 in detail
+Windows documents the request as lasting until the thread clears it, but several reports say a request made before a sleep the user started no longer holds after waking. This could not be tried: GitHub's Windows machines cannot sleep. On wake the app now clears and makes the request again, which is harmless when it was still in place.
+
+## Verified sound, 2026-12-23
+- What Windows is asked for is now checked on Windows itself: `powercfg /requests` lists DISPLAY and SYSTEM while on with "Keep screen on", SYSTEM only with "Turn off after normal time-out", and nothing after Stop, after a set time ends and while Off.
+- Closing: X while Off exits, X while on keeps the app in the tray with the request in place, a second start shows the window again, Alt+F4 exits.
+- Update file steps (`UpdateFiles`), tried in a temporary folder: a wrong checksum is never saved, a file changed on disk after the check is refused and removed, the swap keeps the old file until the next start, an unwritable folder is reported.
+- The size, the address and the checksum of a download are checked before anything is fetched; a release whose asset is over 20 MB is ignored.
+- Workflows (zizmor 1.33.1, offline): no injection of untrusted text, no `pull_request_target`, write permission only on the publish job. Left: tag pins (W-1).
+- Secrets: a search of the whole git history for key-like strings found nothing. No dependencies, so there is nothing for a dependency scanner to read.
+- No account, sign-in, server or sync: two-user tests do not apply. Settings are per Windows user.
+
+## Could not check, 2026-12-23
+- gitleaks and Semgrep could not be installed or reach their rules in this session (network policy); the history was searched by hand instead.
+- Sleep and wake (D-8), a laptop on battery with Modern Standby, scaling of 150 to 200 % and screens smaller than the runner's, a real update from one release to the next. The window was not run by hand: every picture and check comes from GitHub's Windows machine.
+
+# Earlier audits
 
 ## B-1 Minutes above 59 keep the first digit (Medium, CONFIRMED, FIXED)
 The Minutes field takes three characters and a range of 0 to 59. The old `TextChanged` handler only took a number inside the range, so while typing "90" the value became 9 at the first key and the second key was ignored. The field still showed 90. Start (in the window or in the tray menu) then ran for 9 minutes, and the field jumped to 9 when it lost the focus. Fixed in `AwakeLogic.TypedNumber` (Logic.cs:98): a number above the range counts as the highest, as a standard Windows number field does, so 90 becomes 59. Text that is not a plain number still changes nothing. Tests: tests/LogicTests.cs, "What is typed in a duration field".

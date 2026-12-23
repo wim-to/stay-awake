@@ -497,7 +497,8 @@ namespace StayAwake
                     using (var old = g.Clip)
                     {
                         g.SetClip(new RectangleF(0, Height - 1, Width, 1));
-                        using (var b = new SolidBrush(Theme.ControlStrokeBottom)) g.FillPath(b, path);
+                        using (var whole = Theme.Rounded(new RectangleF(0, 0, Width, Height), Theme.S(4)))
+                        using (var b = new SolidBrush(Theme.ControlStrokeBottom)) g.FillPath(b, whole);
                         g.Clip = old;
                     }
                 }
@@ -624,7 +625,8 @@ namespace StayAwake
             {
                 if (isOn)
                 {
-                    using (var b = new SolidBrush(hover ? Theme.AccentHover : Theme.Accent)) g.FillPath(b, track);
+                    using (var whole = Theme.Rounded(new RectangleF(x, y, w, h), h / 2f))
+                    using (var b = new SolidBrush(hover ? Theme.AccentHover : Theme.Accent)) g.FillPath(b, whole);
                 }
                 else
                 {
@@ -847,7 +849,8 @@ namespace StayAwake
                     using (var old = g.Clip)
                     {
                         g.SetClip(new RectangleF(0, Height - lineH, Width, lineH));
-                        using (var b = new SolidBrush(box.Focused ? Theme.Accent : Theme.ControlStrokeStrong)) g.FillPath(b, path);
+                        using (var whole = Theme.Rounded(new RectangleF(0, 0, Width, Height), Theme.S(4)))
+                        using (var b = new SolidBrush(box.Focused ? Theme.Accent : Theme.ControlStrokeStrong)) g.FillPath(b, whole);
                         g.Clip = old;
                     }
                 }
